@@ -3745,11 +3745,10 @@ namespace Overlay
 			ImGui::PopStyleVar();
 			ImGui::Dummy(ImVec2(0, 2));
 
-			// Exclusive and ASIO outputs: other programs cannot play on the device, so the bridge mixes them in
-			// (AppAudioMix, Windows' app capture of everything but Rocksmith). Not offered in shared mode, where they play
-			// on the device already and mixing them in too would double them.
-			if (session && (Audio::SharedOutput::ExclusiveOutputDevice::IsExclusiveEndpoint(endpoint)
-				|| Audio::SharedOutput::AsioOutputDevice::IsAsioEndpoint(endpoint))) {
+			// Exclusive output: other programs cannot play on the device, so the bridge mixes them in (AppAudioMix, Windows'
+			// app capture of everything but Rocksmith). Not offered in shared mode or on an ASIO output, where they play on
+			// the device already and mixing them in too would double them.
+			if (session && Audio::SharedOutput::ExclusiveOutputDevice::IsExclusiveEndpoint(endpoint)) {
 				bool mixApps = Audio::AppAudioMix::Enabled();
 				if (ToggleRow("Hear other apps here", "YouTube, Discord, Spotify and Windows sounds play through this device too. Set Windows' default output to a spare device (such as the laptop speakers) and mute it there: the bridge picks the sound up before the mute. The guitar's delay is not affected.", &mixApps))
 					Audio::AppAudioMix::SetEnabled(mixApps);

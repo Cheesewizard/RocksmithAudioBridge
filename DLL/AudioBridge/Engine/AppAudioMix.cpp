@@ -109,7 +109,7 @@ namespace Audio::AppAudioMix
 				if (event) CloseHandle(event);
 				return true;   // available, failed this time: try again later
 			}
-			LOG_INFO("(APP AUDIO) Capturing other programs' sound (all but Rocksmith) to mix into the exclusive or ASIO output" << std::endl);
+			LOG_INFO("(APP AUDIO) Capturing other programs' sound (all but Rocksmith) to mix into the exclusive output" << std::endl);
 			g_running.store(true);
 			while (Enabled())
 			{

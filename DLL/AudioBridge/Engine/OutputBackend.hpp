@@ -231,7 +231,7 @@ namespace Audio::SharedOutput
 
 		// The recorder's game track, taken as the device is filled: the game plus the Tone designer's guitar, which is
 		// mixed in here and so was missing from a track taken where the game hands its sound over. Other
-		// programs' sound (AppAudioMix) is added after this, so a take does not record YouTube or Discord.
+		// programs' sound (AppAudioMix, exclusive mode) is added after this, so a take does not record YouTube or Discord.
 		void SetRecorder(std::shared_ptr<RecordingSession> session) { std::atomic_store(&recordTap, std::move(session)); }
 		// Frames between a game packet handed over now and the speaker: the FIFO plus what the device holds (Windows'
 		// padding) or will hold (the ASIO / exclusive device's own delay). For GameToneLatency.
@@ -431,7 +431,6 @@ namespace Audio::SharedOutput
 				return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_AVAILABLE);
 			}
 			asio = std::move(device);
-			AppAudioMix::Start();   // here, not in AsioFill: it reads the registry and starts a thread
 			period = bufferFrames = asio->BufferFrames();
 			// What this buffer waits before it is heard: the driver's own output latency (the ASIO convention includes the
 			// buffer), or one buffer when it reports none.
@@ -635,8 +634,9 @@ namespace Audio::SharedOutput
 			std::fill(staging.begin() + produced * 2, staging.begin() + frames * 2, 0.0f);
 			CableAmpLink::Render(staging.data(), frames, asioDeviceDelay, frames);   // the Tone designer's return on the cable (no-op otherwise)
 			RecordHeard(frames);
-			// Other programs' sound: they cannot play on a device held exclusively or through ASIO (AppAudioMix).
-			AppAudioMix::Mix(staging.data(), frames);
+			// Other programs' sound: they cannot play on a device held exclusively (AppAudioMix). An ASIO interface's driver
+			// still plays Windows' sound alongside, so mixing it in there too would double it as an echo.
+			if (exclusive) AppAudioMix::Mix(staging.data(), frames);
 			ApplyOutputGuard(frames);
 			// Exclusive mode skips Windows' own volume: on a device without hardware volume the Output page's device
 			// volume is applied here (DeviceVolume).
