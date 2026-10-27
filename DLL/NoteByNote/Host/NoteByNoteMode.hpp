@@ -94,6 +94,8 @@ namespace NoteByNoteProbe {
 	void Initialize();
 	bool IsAutomaticEnabled();
 	bool IsAutomaticEnabledFast();
+	// MainThread, after each GameState::currentMenu update: copies what the other threads need into atomics.
+	void PublishMenuState();
 	bool IsFreezeActive();
 	void TickLifecycle();
 	bool SetAutomaticEnabled(bool shouldEnable);

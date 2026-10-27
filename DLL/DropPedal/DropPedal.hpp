@@ -61,9 +61,6 @@ namespace DropPedal
 	// hear the same shifted notes with either RS_ASIO or a Real Tone Cable.
 	void SetInputShifterActive(bool active);
 	bool IsInputShifterActive();
-	// Frames the Player 1 input shifter currently adds to the path (0 when it is passing
-	// audio through), for the audio diagnostics overlay.
-	uint32_t GetInputShifterLatencyFrames();
 	bool IsPlayerShiftAvailable(Player player);
 
 	// The tuning the guitar is physically in, and which way the shift is going, so the

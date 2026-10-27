@@ -4,6 +4,7 @@
 #include "AudioBridge/Input/RocksmithGate.hpp"
 #include "NoteByNote/Host/ControllerBridge.hpp"
 #include "NoteByNote/Ml/MlAudioExporter.hpp"
+#include "NoteByNote/Host/NoteByNoteMode.hpp"
 #include "AudioBridge/Cable/CableInput.hpp"
 #include "AudioBridge/Input/InputCaptureHook.hpp"
 #include "AudioBridge/Engine/OutputTap.hpp"
@@ -487,6 +488,7 @@ namespace ModManager {
 	void HandlePostGameLoadedMods(GameLoopState& state)
 	{
 		GameState::currentMenu = GameState::GetCurrentMenu(); // This loads without checking if memory is safe... This can cause crashes if used when GameLoaded is false.
+		NoteByNoteProbe::PublishMenuState();
 
 		HandleExternalMonitor(state);
 		HandleRocksmithGate();

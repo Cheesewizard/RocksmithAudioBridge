@@ -555,14 +555,6 @@ bool DropPedal::IsInputShifterActive()
 	return DropPedalState::IsConfiguredEnabled() && DropPedalHooks::IsInputShifterActive();
 }
 
-uint32_t DropPedal::GetInputShifterLatencyFrames()
-{
-	if (!IsInputShifterActive() || !IsEnabled()) return 0;
-	// The live tap distance, not the fixed nominal figure: it grows with the shift amount
-	// and the note's period, which is what a player feels.
-	return static_cast<uint32_t>(GetInputPitchShifter(Player::One).GetLiveDelayFrames() + 0.5f);
-}
-
 bool DropPedal::IsPlayerShiftAvailable(Player player)
 {
 	if (player == Player::One) return true;
