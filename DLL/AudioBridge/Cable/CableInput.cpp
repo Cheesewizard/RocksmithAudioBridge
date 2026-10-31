@@ -1646,7 +1646,13 @@ namespace Audio::CableInput
 		modernInputEnabled = !inputOwnedByAsio;
 		if (inputOwnedByAsio)
 			LOG_INFO("(CABLE INPUT) RS_ASIO owns capture; the Audio Bridge ASIO driver reads the cable itself" << std::endl);
-		auto* target = reinterpret_cast<byte*>(Offsets::func_PortAudioOpenStream.Get());
+		// Only on a build whose address can be trusted: an unknown exe falls back to September's offsets, and a
+		// September exe Windows relocated (Mandatory ASLR loads it away from 0x400000) has its absolute address pointing
+		// into other code. Either way input stays stock instead of a jump being written into unrelated bytes.
+		const bool september = IsExactGameBuild(VersionType::RemasteredSeptember2022);
+		const bool trustedAddress = IsExactGameBuild(VersionType::LPDecember2024)
+			|| (september && reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) == 0x00400000);
+		auto* target = trustedAddress ? reinterpret_cast<byte*>(Offsets::func_PortAudioOpenStream.Get()) : nullptr;
 		if (target == nullptr)
 		{
 			if (inputOwnedByAsio) PersistentInput::Install(L"", L"", false, false, PersistentInput::EnumeratorSource::RsAsio);
