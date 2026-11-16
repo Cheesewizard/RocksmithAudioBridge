@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #pragma comment(lib, "avrt.lib")
 
@@ -66,13 +67,27 @@ namespace Remote64
 		return !ResolveIn(KEY_WOW64_32KEY, name, path, clsid) && ResolveIn(KEY_WOW64_64KEY, name, path, clsid);
 	}
 
+	// Every live stand-in, so HostFailure can tell one from a driver the bridge loaded. It is handed whatever driver the
+	// bridge holds, usually a third-party 32-bit driver's own object, and a dynamic_cast on that reads type information
+	// the other compiler may never have written (an access violation or "no RTTI data" on a failure path).
+	static std::mutex g_liveMutex;
+	static std::vector<const IAsioDriver*> g_live;
+
 	class Remote64Driver final : public IAsioDriver
 	{
 	public:
-		Remote64Driver(const std::wstring& name, const CLSID& clsid, LogFn log) : m_name(name), m_clsid(clsid), m_log(log) {}
+		Remote64Driver(const std::wstring& name, const CLSID& clsid, LogFn log) : m_name(name), m_clsid(clsid), m_log(log)
+		{
+			std::lock_guard<std::mutex> guard(g_liveMutex);
+			g_live.push_back(this);
+		}
 
 		~Remote64Driver()
 		{
+			{
+				std::lock_guard<std::mutex> guard(g_liveMutex);
+				g_live.erase(std::remove(g_live.begin(), g_live.end(), this), g_live.end());
+			}
 			StopThread();
 			if (m_shared && !m_dead.load()) Call(OpQuit, 2000);
 			if (m_process)
@@ -419,8 +434,11 @@ namespace Remote64
 
 	bool HostFailure(IAsioDriver* driver, std::string& why)
 	{
-		auto* remote = dynamic_cast<Remote64Driver*>(driver);
-		if (!remote) return false;
+		{
+			std::lock_guard<std::mutex> guard(g_liveMutex);
+			if (std::find(g_live.begin(), g_live.end(), driver) == g_live.end()) return false;
+		}
+		auto* remote = static_cast<Remote64Driver*>(driver);   // the caller holds its reference
 		why = remote->HostFailure();
 		return !why.empty();
 	}
