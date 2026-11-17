@@ -1,6 +1,6 @@
 # Rocksmith Audio Bridge 4.3 release notes
 
-This is a beta. The mod now runs on the **Learn & Play** edition of Rocksmith 2014 Remastered, ASIO interfaces whose driver is 64-bit only can be used, and the latency readout works in ASIO mode too. The Input page now has a tab for each player. To update, run the installer over your existing install; your `RSMods.ini` settings and key bindings are kept.
+The mod now runs on the **Learn & Play** edition of Rocksmith 2014 Remastered, ASIO interfaces whose driver is 64-bit only can be used, and the latency readout works in ASIO mode too. The Input page now has a tab for each player. To update, run the installer over your existing install; your `RSMods.ini` settings and key bindings are kept.
 
 ## RS_ASIO
 ASIO users need [RS_ASIO](https://github.com/mdias/rs_asio/releases) 0.6.1 or newer; 0.7.2 or newer is recommended. The settings app's Audit tab checks this for you.
@@ -10,13 +10,15 @@ ASIO users need [RS_ASIO](https://github.com/mdias/rs_asio/releases) 0.6.1 or ne
 ### Learn & Play support
 The mod now supports the Learn & Play edition of Rocksmith 2014 Remastered (the December 2024 update) with every feature: the Audio Bridge, the Tone designer, Note by Note, Drop Pedal and Speaker Mode, Riff Repeater and the Real Tone Cable. The September build of the game keeps working as before.
 
-### 64-bit ASIO drivers (new in this beta, feedback welcome)
+### 64-bit ASIO drivers
 Some interfaces only install a 64-bit ASIO driver, which 32-bit Rocksmith cannot load. The bridge now runs such a driver in a separate 64-bit program and plays the game through it.
 - **Switch output** on the Output page now lists these interfaces too, and labels every ASIO interface **ASIO 32-bit** or **ASIO 64-bit**. Pick a 64-bit one and the bridge opens it live, like any other.
 - A 64-bit driver plays one buffer later than a 32-bit one. When an interface has both builds, the bridge keeps using the 32-bit one.
 - This needs `RS_ASIO.ini` pointed at the Audio Bridge (the Audit tab's **Set up for me** does this). In Cable mode, the ASIO output for the game's sound still lists 32-bit drivers only.
+- The settings app's interface picker and **Set up for me** list these interfaces too.
+- If the driver stops answering, or its 64-bit program is closed (an antivirus can do this to `RocksmithAudioBridgeDriverHost.exe`), the bridge says which, not just an error number.
 
-### Latency readout in ASIO mode (new in this beta, feedback welcome)
+### Latency readout in ASIO mode
 The guitar to ear readout in the overlay header now works on an ASIO interface, not only on the Real Tone Cable. It shows your driver's reported input and output delay, plus the amp link's blocks while the Tone designer or an external amp sim plays (**in**, **out** and **total**). The game tones figure adds the game's own processing: timed from your picks when the game's amp is heard, otherwise estimated, and marked **guess** when it has nothing to go on. Treat it as a guide, not a calibrated measurement. General > Display > **Latency readout** shows a compact one on the game screen (it needs the Audio diagnostics HUD).
 
 ## Changes
@@ -29,6 +31,11 @@ The guitar to ear readout in the overlay header now works on an ASIO interface, 
 ## Fixes
 - **Real Tone Cable routing works with `ExclusiveMode=0` in `Rocksmith.ini`.** The game could fail to open its output ("No audio output device"). The bridge now owns the real device in Cable mode, so that setting no longer matters there.
 - **Tone designer: Reload retries a plugin that failed to load in the background.** Reload used to be greyed out for such a plugin; it now loads it again.
+- **Tone designer: a stuck plugin no longer leaves Rocksmith running in Steam.** If a plugin hung while closing, the Tone designer's program stayed open after the game, and Steam kept showing Rocksmith as running. It now closes itself with the game. In the overlay, **Restart Tone designer** replaces **Force close**. It also appears when the Tone designer is running but not connected to the game, or is stuck loading, and it loads your last saved chain again.
+- **Note by Note: the highway stays coloured when a Riff Repeater loop restarts.** After the loop wrapped, every note stayed grey until you played the first one.
+- **No echo of other apps on an ASIO output.** An ASIO interface keeps playing Windows' sound alongside the game, so **Hear other apps here** mixing it in as well doubled it as an echo. The mix and its switch now apply to Exclusive mode only.
+- **Real Tone Cable: the game's streams always open with low-latency timing.** The game could switch them to a slower polling mode when the device's default latency was above 21 ms. The Audit tab now asks for `Win32UltraLowLatencyMode=1` in Cable mode too. If the game's output fails to open, the overlay says so, where it used to keep showing **Switching**.
+- **Real Tone Cable: safe when Windows loads the game at a different address.** With Mandatory ASLR switched on in Windows' exploit protection, the bridge wrote its cable patch to the wrong place in the game, which could crash it. It now leaves the game's cable input as it is on such a system.
 
 # Rocksmith Audio Bridge 4.2 release notes
 
