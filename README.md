@@ -22,7 +22,7 @@ Rocksmith+ and its expanded into a suite of features now.
 </p>
 
 <p align="center">
-  I build this mod in my own time and I'm currently looking for work.<br>
+  I build this mod in my own time.<br>
   If it has helped you, please consider <a href="#support">supporting its development</a>. Thank you
 </p>
 
