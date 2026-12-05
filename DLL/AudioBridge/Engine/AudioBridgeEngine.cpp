@@ -1036,7 +1036,7 @@ namespace Audio::SharedOutput
 				{
 					// Heard after what the backend and the device hold ahead of it: the game tones' delay ends here.
 					GameToneLatency::Output(converted.data(), packetFrames,
-						GameToneLatency::Now100ns() + UINT64(physical->HeardDelayFrames()) * 10000000 / 48000);
+						GameToneLatency::Now100ns() + UINT64(physical->HeardDelayFrames()) * 10000000 / 48000, physical->ReserveExtraFrames());
 					physical->Submit(converted.data(), packetFrames, packetTimes[packetReadIndex % 2]);
 				}
 				submittedFrames += packetFrames;

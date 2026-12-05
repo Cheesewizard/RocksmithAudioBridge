@@ -18,14 +18,18 @@ namespace Audio::GameToneLatency
 	// Cable thread: Player 1's raw input as it arrives; the last sample came in at `lastSample` (QPC, 100 ns).
 	void Input(const float* mono, uint32_t frames, UINT64 lastSample) noexcept;
 	// Output session: the game's packet as handed to the backend; its first sample is heard at `heard` (QPC, 100 ns).
-	void Output(const float* stereo, uint32_t frames, UINT64 heard) noexcept;
+	// `reserveFrames`: the part of that delay only the loading reserve holds (OutputBackend ReserveExtraFrames), which
+	// the estimate leaves out (see CurrentMs).
+	void Output(const float* stereo, uint32_t frames, UINT64 heard, uint32_t reserveFrames = 0) noexcept;
 	// ASIO mode: both sides from the bridge driver, in its buffer switch (no timestamps: stamped on arrival, so the lag is
 	// the game's processing inside the PC; the driver's input and output latency are added by the readouts). Input:
-	// Player 1's raw device channel. Output: the game's output as tapped; it only counts while SetAsioGameAudible(true)
+	// Player 1's raw device channel. Output: the game's output as tapped; it only counts while SetGameAudible(true)
 	// (the tap includes an amp sim's return, which must not be timed as the game).
 	void AsioInput(const float* mono, uint32_t frames) noexcept;
 	void AsioOutput(const float* stereo, uint32_t frames) noexcept;
-	void SetAsioGameAudible(bool audible);
+	// Both modes: the game's output only counts while the game's amp is heard (ExternalAmp: not while the Tone designer or
+	// an amp sim plays, nor while the tuner silences the guitar). Silenced, a pick would be timed against whatever else plays.
+	void SetGameAudible(bool audible);
 	bool Valid();      // measured from the playing in the last 60 s (ASIO mode: the game's processing only)
 	float MedianMs();
 	// Measured, or else estimated: what the game itself adds (its two blocks at the current block size, plus a part

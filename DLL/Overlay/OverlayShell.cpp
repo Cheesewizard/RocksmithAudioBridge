@@ -3260,7 +3260,7 @@ namespace Overlay
 					return;
 				}
 				// An output is opening or recovering, or Windows is adding/removing devices: keep the last list and
-				// scan once things are quiet. Reading endpoint properties mid-teardown crashed L&P on 2026-12-05.
+				// scan once things are quiet. Reading endpoint properties mid-teardown crashed the game inside Windows' audio code.
 				if (Audio::SharedOutput::OutputDevicesSettling()) return;
 				cache.busy = true;
 				busySince = GetTickCount64();
@@ -4697,13 +4697,17 @@ namespace Overlay
 			const bool asio = !amp.cableHost && amp.asioInMs + amp.asioOutMs > 0.0f;
 			if (!amp.cableHost && !asio) return;
 			char designer[96], game[48];
-			bool toneDesignerPlays = amp.toneDesigner && amp.enabled && !amp.comparing;
+			// Not amp.enabled: that is the "Use an external app" switch, which the Tone designer ignores (ExternalAmp's own
+			// tick ORs it with toneDesigner). With the switch off the Tone designer played but the game tones were lit.
+			bool toneDesignerPlays = amp.toneDesigner && !amp.comparing;
 			if (asio) {
 				const AsioSplit split = SplitAsioLatency(amp);
 				const bool ampSim = amp.link.guestPresent && !amp.toneDesigner;
 				toneDesignerPlays = amp.link.connected && !amp.comparing;
 				sprintf_s(designer, "%s in %d  out %d  total %d ms", ampSim ? "Amp sim" : "Tone designer", split.input, split.ampOutput, split.ampTotal);
-				sprintf_s(game, !Audio::GameToneLatency::Valid() && Audio::GameToneLatency::GameOwnGuessed() ? "Game tones ~%d ms (guess)" : "Game tones ~%d ms (est.)", split.gameTotal);
+				// No figure until the game's own part is measured on this PC (never the built-in guess).
+				if (!Audio::GameToneLatency::Valid() && Audio::GameToneLatency::GameOwnGuessed()) sprintf_s(game, "Game tones -");
+				else sprintf_s(game, "Game tones ~%d ms (est.)", split.gameTotal);
 			}
 			else if (amp.cableLatencyMs > 0.0f) {
 				const CableSplit split = SplitCableLatency(amp);
@@ -4715,7 +4719,7 @@ namespace Overlay
 			if (asio) {}
 			else if (Audio::GameToneLatency::Valid()) sprintf_s(game, "Game tones ~%.0f ms (est.)", Audio::GameToneLatency::MedianMs());
 			else if (Audio::GameToneLatency::Available())
-				sprintf_s(game, Audio::GameToneLatency::Guessed() ? "Game tones ~%.0f ms (guess)" : "Game tones ~%.0f ms (est.)", Audio::GameToneLatency::CurrentMs());
+				sprintf_s(game, "Game tones ~%.0f ms (est.)", Audio::GameToneLatency::CurrentMs());
 			else sprintf_s(game, "Game tones -");
 			ImGui::PushFont(GetFonts().caption);
 			const char* title = "LATENCY ESTIMATE";
@@ -4730,7 +4734,7 @@ namespace Overlay
 			ImGui::SetCursorScreenPos(ImVec2(x, top + 10.0f));
 			ImGui::InvisibleButton("##latency", ImVec2(designerW + gap + gameW, 38.0f));
 			if (asio) Hint("Latency estimates from your ASIO driver: input and output are the delays the driver reports for its buffers and converters; the amp sim or Tone designer adds the amp link's blocks to the output part. Game tones also pass through the game's own processing, which is not measured in ASIO mode, so their figure is the least they can be. Nothing here is timed from your playing; it is not a calibrated guitar-to-ear measurement.");
-			else Hint("Latency estimates: software timing plus the output driver's reported delay. Input is how long the guitar waits for each packet from the cable (about 1 ms read directly over USB, 10 ms through Windows), plus any measured wait when packets arrive in batches; output is the Tone designer, its buffers and the output device (exclusive mode lowers this part); total is the two together. Tone designer tracks audio blocks; game tones are a rougher estimate, matching your picks to output attacks; until a few picks have been timed with the game amp playing, the game tones figure is a guess from the game block size. The cable's own converter and the USB bus are excluded. This is not a calibrated guitar-to-ear measurement.");
+			else Hint("Latency estimates: software timing plus the output driver's reported delay. Input is how long the guitar waits for each packet from the cable (about 1 ms read directly over USB, 10 ms through Windows), plus any measured wait when packets arrive in batches; output is the Tone designer, its buffers and the output device (exclusive mode lowers this part); total is the two together. Tone designer tracks audio blocks; game tones are a rougher estimate, matching your picks to output attacks; until a few clear picks have been timed with the game amp playing, no game tones figure is shown. The cable's own converter and the USB bus are excluded. This is not a calibrated guitar-to-ear measurement.");
 		}
 
 		void Sidebar(Page& page)

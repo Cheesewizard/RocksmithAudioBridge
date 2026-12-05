@@ -298,21 +298,23 @@ namespace ExternalAmp
 
 				wasTuning = tuning;
 
-				// Cable mode's exclusive / ASIO output keeps a ~50 ms reserve while the game loads (OutputReserve), and
-				// goes lean where the game's sound has to be fast: in songs, tuners and calibration, and in menus while
-				// the player plays through the game's own amp (not while Tone designer plays it: that skips the queue).
+				// Cable mode's exclusive / ASIO output keeps a ~50 ms reserve (OutputReserve) only where nobody hears the
+				// game's amp: while the game boots (until this thread starts) and in menus while the Tone designer or an amp
+				// sim plays the guitar (its sound skips the queue; only menu music waits). Wherever the game's own amp is
+				// heard, menus included, the output is lean: the main menu is where players first try the game's tones, and
+				// they must feel as they do in the stock game. (Until 2026-12-05 the reserve also held in menus with the
+				// game's amp heard until the first pick, then took up to 1 s to drop: the first strums came ~50 ms late.)
 				{
 					const std::string menu = GameState::GetCurrentMenu();
 					// SelectionListDialog is left out: the game uses it for other lists too, and at boot.
 					const bool playScreen = menu != "SelectionListDialog" && (Contains(menu, GameState::songModes) || Contains(menu, GameState::songMenus)
 						|| Contains(menu, GameState::tuningMenus) || Contains(menu, GameState::calibrationMenus)
 						|| Contains(menu, GameState::lessonModes) || Contains(menu, GameState::riffRepeaterMenus));
-					const bool noodling = !mute.Muted() && Audio::OutputReserve::Playing();
-					const bool reserve = !playScreen && !noodling;
+					const bool reserve = !playScreen && mute.Muted();
 					if (reserve != Audio::OutputReserve::Wanted())
 					{
 						Audio::OutputReserve::SetWanted(reserve);
-						LOG_INFO("(CABLE LATENCY) output reserve " << (reserve ? "on (menus / loading)" : playScreen ? "off (playing screen " + menu + ")" : std::string("off (playing through the game's amp)")) << std::endl);
+						LOG_INFO("(CABLE LATENCY) output reserve " << (reserve ? "on (menus, the game's amp silenced)" : playScreen ? "off (playing screen " + menu + ")" : std::string("off (the game's amp is heard)")) << std::endl);
 					}
 				}
 
@@ -322,8 +324,9 @@ namespace ExternalAmp
 				{
 					// ASIO mode's game tone timing (GameToneLatency::AsioOutput): the bridge's output tap counts only while the
 					// game's amp is the one heard; while an amp sim plays, the game's amp is held at 0 and the tap carries the sim.
-					if (Proxy()) { Audio::OutputTap::InstallGameToneSink(); Audio::GameToneLatency::SetAsioGameAudible(!mute.Muted()); }
-					else Audio::GameToneLatency::SetAsioGameAudible(false);
+					if (Proxy()) Audio::OutputTap::InstallGameToneSink();
+					// Both modes: picks are timed only while the game's amp is heard (Cable mode used to time them against the menu music).
+					Audio::GameToneLatency::SetGameAudible(!mute.Muted());
 					std::lock_guard<std::mutex> lock(g_snapshotMutex);
 					g_snapshot.enabled = enabled;
 					g_snapshot.toneDesigner = toneDesigner;

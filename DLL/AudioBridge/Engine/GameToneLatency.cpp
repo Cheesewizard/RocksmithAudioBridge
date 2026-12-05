@@ -68,6 +68,11 @@ namespace Audio::GameToneLatency
 		std::atomic<float> g_median{ 0.0f };
 		std::atomic<ULONGLONG> g_lastResult{ 0 }, g_lastRun{ 0 };
 		std::atomic<float> g_outputMs{ -1.0f };       // smoothed: from a game packet handed over to it being heard
+		// The same without the loading reserve (OutputReserve): what the output holds when the game's sound has to be fast.
+		// The estimate (CurrentMs) uses this one: in menus while the Tone designer plays, the reserve is on, but it drops the
+		// moment the game's amp plays or a song starts, so counting it made the game tones read slower than they are.
+		// The measured fixed part (Analyse) still uses g_outputMs: picks are timed against what was really held.
+		std::atomic<float> g_leanOutputMs{ -1.0f };
 		std::atomic<float> g_fixedMs{ -1.0f };        // what the game adds beyond its two blocks (any block size)
 		std::atomic<bool> g_fixedMeasured{ false };   // false: still the built-in guess, never measured on this PC
 
@@ -76,9 +81,9 @@ namespace Audio::GameToneLatency
 		// the game's processing inside the PC (RS_ASIO's buffering, the game's blocks, Wwise, the amp chain); the driver's
 		// own input and output latency are reported by the driver and added by the readouts. Its fixed part is kept apart
 		// (GameToneFixedAsio1): RS_ASIO's buffering is not in the cable path. The tap is taken after the amp sim's return
-		// is mixed in, so the output only counts while the game's amp is the one heard (SetAsioGameAudible).
+		// is mixed in, so the output only counts while the game's amp is the one heard (SetGameAudible).
 		bool Asio() { return CableInput::IsAsioPath(); }
-		std::atomic<bool> g_asioAudible{ false };
+		std::atomic<bool> g_gameAudible{ false };
 		std::atomic<uint32_t> g_asioBlockFrames{ 0 };
 		const wchar_t* FixedValueName() { return Asio() ? L"GameToneFixedAsio1" : L"GameToneFixed5"; }
 
@@ -159,6 +164,9 @@ namespace Audio::GameToneLatency
 				for (int k = (std::max)(3, kMinLag); k <= kMaxLag && !lag; ++k)
 					if (out[at + k] > -55.0f && out[at + k] > baseline + 6.0f) lag = k;
 				if (!lag) continue;   // the output did not answer (game amp silenced, Tone designer playing)
+				// Sooner than the output itself holds the sound cannot be the game answering this pick (Cable mode; in ASIO mode
+				// the output part is the driver's, added by the readouts, so 0 here).
+				if (!Asio() && lag < g_outputMs.load()) continue;
 				g_results[g_resultAt] = static_cast<float>(lag);
 				g_resultAt = (g_resultAt + 1) % g_results.size();
 				g_resultCount = (std::min)(g_resultCount + 1, g_results.size());
@@ -199,13 +207,18 @@ namespace Audio::GameToneLatency
 		g_input.Feed(mono, frames, 1, first);
 	}
 
-	void Output(const float* stereo, uint32_t frames, UINT64 heard) noexcept
+	void Output(const float* stereo, uint32_t frames, UINT64 heard, uint32_t reserveFrames) noexcept
 	{
 		if (!stereo || !frames) return;
 		const UINT64 now = Now100ns();
 		const float ms = heard > now ? static_cast<float>(heard - now) / 10000.0f : 0.0f;
 		const float before = g_outputMs.load(std::memory_order_relaxed);
 		g_outputMs.store(before < 0.0f ? ms : before + (ms - before) * 0.01f, std::memory_order_relaxed);
+		const float lean = (std::max)(0.0f, ms - reserveFrames / 48.0f), leanBefore = g_leanOutputMs.load(std::memory_order_relaxed);
+		g_leanOutputMs.store(leanBefore < 0.0f ? lean : leanBefore + (lean - leanBefore) * 0.01f, std::memory_order_relaxed);
+		// Cable mode too: with the game's amp silenced the output is menu music, and picks timed against it gave scattered
+		// answers (some sooner than the output itself) and saved a wrong game part.
+		if (!g_gameAudible.load(std::memory_order_relaxed)) return;
 		std::lock_guard<std::mutex> lock(g_mutex);
 		g_output.Feed(stereo, frames, 2, heard);
 	}
@@ -222,13 +235,13 @@ namespace Audio::GameToneLatency
 	{
 		if (!stereo || !frames) return;
 		g_asioBlockFrames.store(frames, std::memory_order_relaxed);
-		if (!g_asioAudible.load(std::memory_order_relaxed)) return;
+		if (!g_gameAudible.load(std::memory_order_relaxed)) return;
 		const UINT64 now = Now100ns();
 		std::lock_guard<std::mutex> lock(g_mutex);
 		g_output.Feed(stereo, frames, 2, now);
 	}
 
-	void SetAsioGameAudible(bool audible) { g_asioAudible.store(audible, std::memory_order_relaxed); }
+	void SetGameAudible(bool audible) { g_gameAudible.store(audible, std::memory_order_relaxed); }
 
 	// Called by the overlay: the comparison runs there, once a second, never on an audio thread.
 	bool Valid()
@@ -242,7 +255,9 @@ namespace Audio::GameToneLatency
 
 	float MedianMs() { return g_median.load(); }
 
-	bool Available() { return Valid() || g_outputMs.load() >= 0.0f; }
+	// Only once the game's own part has been measured on this PC: a figure built on kGuessMs read like a measurement and
+	// could be far off on another PC (a built-in guess is not this player's latency). Until then: no figure.
+	bool Available() { return Valid() || (g_outputMs.load() >= 0.0f && (Fixed(), g_fixedMeasured.load())); }
 
 	bool Guessed() { return !Valid() && (Fixed(), !g_fixedMeasured.load()); }
 
@@ -250,5 +265,5 @@ namespace Audio::GameToneLatency
 
 	bool GameOwnGuessed() { return (Fixed(), !g_fixedMeasured.load()); }
 
-	float CurrentMs() { return Valid() ? MedianMs() : Internal() + g_outputMs.load(); }
+	float CurrentMs() { return Valid() ? MedianMs() : Internal() + g_leanOutputMs.load(); }
 }

@@ -10,11 +10,14 @@
 // cushion of at most 10 ms) ran dry at each stall, and when the game then paid back its owed wakes in a burst the
 // overfull queue was cut: two clicks per stall, ~250-600 run-dries and ~10 cuts per boot. Then never again.
 //
-// So the output keeps a reserve of ~50 ms while nobody needs the game's sound fast, and drops to the lean queue (one
-// crossfaded cut) when someone does:
+// So the output keeps a reserve of ~50 ms while nobody hears the game's amp, and drops to the lean queue (one
+// crossfaded cut) otherwise:
 //   - songs, tuners, calibration, Riff Repeater, lessons: lean (the music has to sit with the notes);
-//   - menus while the player plays through the game's own amp: lean, until ~10 s without playing;
-//   - everything else (boot, menus, loading, score screens, menus while Tone designer plays the guitar): reserve.
+//   - anywhere the game's own amp is heard, menus included: lean. Players try the game's tones on the main menu first,
+//     so it must feel as the stock game does (until 2026-12-05 menus held the reserve until the first pick, then took
+//     up to 1 s to drop it; the first strums came ~50 ms late). Menu music may click during load stalls in exchange;
+//   - boot (until ExternalAmp's thread starts) and menus while the Tone designer or an amp sim plays: reserve.
+// NoteInput / Playing are no longer read by the decision (kept for diagnostics).
 // Tone designer's guitar is mixed in after the queue (CableAmpLink::Render), so the reserve never delays it.
 //
 // Phase() is decided by the ExternalAmp thread (it reads the menu and knows whether the game's amp is muted); until

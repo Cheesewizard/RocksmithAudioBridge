@@ -37,6 +37,9 @@ The guitar to ear readout in the overlay header now works on an ASIO interface, 
 - **Real Tone Cable: the game's streams always open with low-latency timing.** The game could switch them to a slower polling mode when the device's default latency was above 21 ms. The Audit tab now asks for `Win32UltraLowLatencyMode=1` in Cable mode too. If the game's output fails to open, the overlay says so, where it used to keep showing **Switching**.
 - **Real Tone Cable: safe when Windows loads the game at a different address.** With Mandatory ASLR switched on in Windows' exploit protection, the bridge wrote its cable patch to the wrong place in the game, which could crash it. It now leaves the game's cable input as it is on such a system.
 - **No crash when an output device drops out with the Output page open.** The page refreshes its device list every few seconds, and doing that while a USB interface was disconnecting could crash the game inside Windows' audio code. The list now waits until the devices have settled.
+- **Game tones are fast on the main menu.** In menus the game's sound kept a safety reserve of about 50 ms until you started playing, and dropping it took up to a second, so your first notes through the game's amp came late. The reserve now only applies while the Tone designer or an amp sim plays the guitar.
+- **The latency readout shows the path you hear.** With **Use an external app** switched off, the overlay header and the on-screen readout showed the game tones' figure while the Tone designer was playing.
+- **The game tones figure no longer reads too high.** While the Tone designer played, it was timed against the menu music and counted the menu reserve, so it could show far more than the game really adds. It is now only timed while the game's amp is heard, and shows nothing until it has been measured on your PC.
 
 # Rocksmith Audio Bridge 4.2 release notes
 

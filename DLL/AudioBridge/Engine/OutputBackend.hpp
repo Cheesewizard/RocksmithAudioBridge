@@ -21,8 +21,8 @@ namespace Audio::SharedOutput
 
 	// When an output was last opening, failing or reopening, or Windows last reported a device change. The overlay's
 	// Output page holds its device scan (OutputDevices::Enumerate, property reads on every endpoint) until this has
-	// been quiet for a few seconds. 2026-12-05 L&P crash: the M-Audio dropped off USB (ASIO stopped calling back,
-	// reopen timed out); the scan sat 5 s inside Windows' property store for that endpoint, then Windows' own
+	// been quiet for a few seconds. Seen as a crash: a USB interface used as the ASIO output dropped off the bus (its driver
+	// stopped calling back, the reopen timed out); the scan sat seconds inside Windows' property store for that endpoint, then Windows' own
 	// audio code called freed memory on the scan thread. Reading endpoints while they are being torn down is the
 	// part we control, so we wait for the devices to settle instead.
 	inline std::atomic<ULONGLONG> g_deviceActivityAt{ 0 };
@@ -251,6 +251,10 @@ namespace Audio::SharedOutput
 		// Frames between a game packet handed over now and the speaker: the FIFO plus what the device holds (Windows'
 		// padding) or will hold (the ASIO / exclusive device's own delay). For GameToneLatency.
 		UINT32 HeardDelayFrames() const { return heardDelayFrames.load(std::memory_order_relaxed); }
+		// Of that, the frames only the loading reserve (OutputReserve) holds above the lean queue: 0 in songs and while the
+		// game's amp is played in menus. GameToneLatency leaves them out of the game tones' estimate: in menus while the
+		// Tone designer plays the reserve is on, but it drops the moment the game's sound has to be fast.
+		UINT32 ReserveExtraFrames() const { return reserveExtraFrames.load(std::memory_order_relaxed); }
 
 		bool ConfigureOutputGuard(bool limiterOn, float ceiling, bool agcOn, float target)
 		{
@@ -284,6 +288,7 @@ namespace Audio::SharedOutput
 		void ResetReserve()
 		{
 			reserveOn = status.reserveOn = false;
+			reserveExtraFrames.store(0, std::memory_order_relaxed);
 			ageLimitMs = 40;
 			leanAskedAt = quietSince = 0;
 			lastSubmittedAt = 0;
@@ -576,6 +581,7 @@ namespace Audio::SharedOutput
 				// Room left for the reserve: none for a buffer over half the FIFO, where it stays at the lean queue.
 				const UINT32 room = headroom * 2 < CAPACITY ? CAPACITY - headroom * 2 : 0;
 				const UINT32 target = reserveOn ? (std::max)(lean, (std::min)(room, OutputReserve::kFrames)) : lean;
+				reserveExtraFrames.store(target - lean, std::memory_order_relaxed);
 				if (count > target + headroom) DropOldest(count - target);
 				// Quiet for 20 ms with the reserve under half (and the game delivering): slip silence in ahead of what is queued.
 				if (reserveOn && count && quietSince && now - quietSince >= 20 && count * 2 < target)
@@ -748,6 +754,7 @@ namespace Audio::SharedOutput
 				count -= consumed;
 				status.queuedFrames = count;
 				heardDelayFrames.store(count + padding + frames, std::memory_order_relaxed);
+				reserveExtraFrames.store(0, std::memory_order_relaxed);   // Windows' shared output keeps no reserve
 			}
 			if (frames)
 			{
@@ -996,6 +1003,7 @@ namespace Audio::SharedOutput
 		void RecordHeard(uint32_t frames) { if (auto tap = std::atomic_load(&recordTap)) tap->SubmitWet(staging.data(), frames); }
 		std::atomic<UINT32> gamePacketFrames{ 480 };             // what the game delivers at a time (OutputSession)
 		std::atomic<UINT32> heardDelayFrames{ 0 };               // HeardDelayFrames
+		std::atomic<UINT32> reserveExtraFrames{ 0 };             // ReserveExtraFrames
 		std::unique_ptr<AsioOutputDevice> asio;                  // Cable mode on an ASIO interface's own driver (OpenAsio)
 		std::unique_ptr<ExclusiveOutputDevice> exclusive;        // Cable mode on a Windows device in exclusive mode (OpenExclusive)
 		std::string exclusiveFailure;                            // backend thread: why the last exclusive open failed
