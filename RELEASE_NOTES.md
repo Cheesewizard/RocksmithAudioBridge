@@ -36,6 +36,7 @@ The guitar to ear readout in the overlay header now works on an ASIO interface, 
 - **No echo of other apps on an ASIO output.** An ASIO interface keeps playing Windows' sound alongside the game, so **Hear other apps here** mixing it in as well doubled it as an echo. The mix and its switch now apply to Exclusive mode only.
 - **Real Tone Cable: the game's streams always open with low-latency timing.** The game could switch them to a slower polling mode when the device's default latency was above 21 ms. The Audit tab now asks for `Win32UltraLowLatencyMode=1` in Cable mode too. If the game's output fails to open, the overlay says so, where it used to keep showing **Switching**.
 - **Real Tone Cable: safe when Windows loads the game at a different address.** With Mandatory ASLR switched on in Windows' exploit protection, the bridge wrote its cable patch to the wrong place in the game, which could crash it. It now leaves the game's cable input as it is on such a system.
+- **No crash when an output device drops out with the Output page open.** The page refreshes its device list every few seconds, and doing that while a USB interface was disconnecting could crash the game inside Windows' audio code. The list now waits until the devices have settled.
 
 # Rocksmith Audio Bridge 4.2 release notes
 

@@ -1566,6 +1566,8 @@ namespace Audio::SharedOutput
 		}
 	}
 
+	bool OutputDevicesSettling() { return DevicesSettling(); }
+
 	// While routing, the reported endpoint includes the route transport so the GUI can distinguish
 	// real-ASIO-fed output from a route fed by the virtual proxy clock.
 	std::wstring RouteEndpointTag()

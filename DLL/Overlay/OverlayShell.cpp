@@ -3259,6 +3259,9 @@ namespace Overlay
 					if (!stuckLogged && GetTickCount64() - busySince > 5000) { stuckLogged = true; LOG_WARNING("(OUTPUT DEVICES) device scan has not finished in 5 s; the Output list is stale" << std::endl); }
 					return;
 				}
+				// An output is opening or recovering, or Windows is adding/removing devices: keep the last list and
+				// scan once things are quiet. Reading endpoint properties mid-teardown crashed L&P on 2026-12-05.
+				if (Audio::SharedOutput::OutputDevicesSettling()) return;
 				cache.busy = true;
 				busySince = GetTickCount64();
 			}

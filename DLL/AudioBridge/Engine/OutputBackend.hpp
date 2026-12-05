@@ -19,6 +19,20 @@ namespace Audio::SharedOutput
 {
 	using EndpointFactory = std::function<HRESULT(std::wstring&, IAudioClient3**)>;
 
+	// When an output was last opening, failing or reopening, or Windows last reported a device change. The overlay's
+	// Output page holds its device scan (OutputDevices::Enumerate, property reads on every endpoint) until this has
+	// been quiet for a few seconds. 2026-12-05 L&P crash: the M-Audio dropped off USB (ASIO stopped calling back,
+	// reopen timed out); the scan sat 5 s inside Windows' property store for that endpoint, then Windows' own
+	// audio code called freed memory on the scan thread. Reading endpoints while they are being torn down is the
+	// part we control, so we wait for the devices to settle instead.
+	inline std::atomic<ULONGLONG> g_deviceActivityAt{ 0 };
+	inline void MarkDeviceActivity() { g_deviceActivityAt.store(GetTickCount64(), std::memory_order_relaxed); }
+	inline bool DevicesSettling(ULONGLONG quietMs = 3000)
+	{
+		const ULONGLONG last = g_deviceActivityAt.load(std::memory_order_relaxed);
+		return last != 0 && GetTickCount64() - last < quietMs;
+	}
+
 	class OutputNotifications final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMMNotificationClient, Microsoft::WRL::FtmBase>
 	{
 	public:
@@ -26,11 +40,12 @@ namespace Audio::SharedOutput
 		HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override
 		{
 			if (flow == eRender && role == eConsole) changed.store(true);
+			MarkDeviceActivity();
 			return S_OK;
 		}
-		HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { changed.store(true); return S_OK; }
-		HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { changed.store(true); return S_OK; }
-		HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { changed.store(true); return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { changed.store(true); MarkDeviceActivity(); return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { changed.store(true); MarkDeviceActivity(); return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { changed.store(true); MarkDeviceActivity(); return S_OK; }
 		HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 	};
 
@@ -330,6 +345,7 @@ namespace Audio::SharedOutput
 				}
 			}
 			if (report) LOG_ERROR("(AUDIO ROUTING) Physical output recovery, HRESULT " << std::hex << error << std::dec << std::endl);
+			MarkDeviceActivity();
 			nextRetry = GetTickCount64() + 1000;
 			Close();
 		}
@@ -863,7 +879,9 @@ namespace Audio::SharedOutput
 					}
 					Close();
 					bool usedDefaultFallback = false;
+					MarkDeviceActivity();   // an open can take seconds (ASIO): stamped on both sides
 					HRESULT result = FAILED(com) ? com : Open(request.requestedEndpoint, desired, usedDefaultFallback);
+					MarkDeviceActivity();
 					if (FAILED(result)) { Fail(result, generation); continue; }
 					{
 						std::lock_guard<std::mutex> guard(mutex);

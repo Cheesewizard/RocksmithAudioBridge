@@ -52,6 +52,9 @@ namespace Audio::SharedOutput
 	// State of the live alternate-device route (op 21): S_FALSE none, S_OK playing, E_PENDING opening,
 	// failure = could not open / lost / its ASIO source stalled. For the overlay's switch-and-verify.
 	HRESULT RouteHealth();
+	// True while an output is opening, failing or reopening, or Windows reported a device change in the last few
+	// seconds (OutputBackend.hpp DevicesSettling). The overlay's Output page holds its device scan meanwhile.
+	bool OutputDevicesSettling();
 	// Reconciles the proxy's current transport with the saved output. In virtual mode this automatically
 	// opens a shared Windows route (or stays silently alive when no endpoint exists). A returning ASIO
 	// device is never selected here; promotion requires an explicit Apply output command, and input is
