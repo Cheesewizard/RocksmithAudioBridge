@@ -45,9 +45,11 @@ namespace Audio::SharedOutput
 		static std::wstring DriverName(const std::wstring& endpointId);
 		static std::wstring EndpointOf(const std::wstring& driverName);
 		static bool IsInstalled(const std::wstring& driverName);
-		// An ASIO output is open in this process (one at a time): usually a backend the game's output rebuild replaced,
-		// still closing its driver. OutputBackend::Open waits for it rather than falling back to the Windows default.
-		static bool AnyOpen() { return s_active.load(std::memory_order_acquire) != nullptr; }
+		// An ASIO output is still open in this process (one at a time) and closing: usually a backend the game's output
+		// rebuild replaced, its driver slow to let go. OutputBackend::Open waits for it rather than falling back to the
+		// Windows default. False for one abandoned because its driver never left its callback (Close): it never lets
+		// go, so waiting for it would only add silence.
+		static bool PreviousClosing() { return s_active.load(std::memory_order_acquire) != nullptr && !s_stuck.load(std::memory_order_acquire); }
 
 		~AsioOutputDevice();
 
@@ -77,6 +79,7 @@ namespace Audio::SharedOutput
 		static long OnAsioMessage(long selector, long value, void* message, double* opt);
 
 		static std::atomic<AsioOutputDevice*> s_active;
+		static std::atomic<bool> s_stuck;   // s_active was abandoned in Close (quarantined); it holds the slot for good
 		static ASIOCallbacks s_callbacks;
 
 		std::wstring m_name;

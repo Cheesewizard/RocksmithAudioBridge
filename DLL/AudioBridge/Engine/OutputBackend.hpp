@@ -353,7 +353,9 @@ namespace Audio::SharedOutput
 				}
 			}
 			if (report) LOG_ERROR("(AUDIO ROUTING) Physical output recovery, HRESULT " << std::hex << error << std::dec << std::endl);
-			MarkDeviceActivity();
+			// A new failure is device activity (the Output page holds its scan); the same failure again on a retry is not,
+			// or retries every second would keep the page's device list from ever refreshing while outputs fail.
+			if (report) MarkDeviceActivity();
 			// Waiting for our own previous ASIO output to close (Open): try every 100 ms, so the pick opens as soon as it
 			// lets go instead of up to a second later. Anything else: once a second.
 			nextRetry = GetTickCount64() + (asioWaitSince ? 100 : 1000);
@@ -364,7 +366,12 @@ namespace Audio::SharedOutput
 		{
 			usedDefaultFallback = false;
 			HRESULT result = OpenAttempt(endpoint, desired);
-			if (SUCCEEDED(result)) { fallbackReported = false; asioWaitSince = 0; }
+			// Waiting only while this pick is an ASIO driver our own previous ASIO output still blocks. Anything else
+			// (it opened, another kind of output, the previous one gone or stuck for good) clears the wait, so a stale
+			// mark can neither keep a non-ASIO retry at 100 ms nor shorten the next ASIO pick's wait.
+			const bool waitingForAsio = FAILED(result) && AsioOutputDevice::IsAsioEndpoint(endpoint) && AsioOutputDevice::PreviousClosing();
+			if (!waitingForAsio) asioWaitSince = 0;
+			if (SUCCEEDED(result)) fallbackReported = false;
 			if (SUCCEEDED(result) || endpoint.empty() || !allowDefaultFallback) return result;
 			// A rebuilt client's output can still be held by the backend it replaces (an ASIO driver opens once per
 			// process, an exclusive device once per system). Falling back here adopted the Windows default for good, so
@@ -374,7 +381,7 @@ namespace Audio::SharedOutput
 			// go (an M-Track took 2 to 17 s after each focus change, so the 4 s hand-over ran out and the player was left
 			// on the Windows output). Wait for it, up to kAsioReleaseWaitMs, and keep the hand-over open a little past
 			// its release: right after, a driver can still answer "No hardware was found" for a moment.
-			if (AsioOutputDevice::IsAsioEndpoint(endpoint) && AsioOutputDevice::AnyOpen())
+			if (waitingForAsio)
 			{
 				if (!asioWaitSince) asioWaitSince = now;
 				if (now - asioWaitSince < kAsioReleaseWaitMs)
@@ -892,6 +899,7 @@ namespace Audio::SharedOutput
 				if (!request.generation) continue;
 				if (generation != request.generation || (!client && !asio && !exclusive && GetTickCount64() >= nextRetry))
 				{
+					const bool freshRequest = generation != request.generation;   // not a retry of the same request
 					generation = request.generation;
 					UINT32 desired = 0;
 					bool run = false;
@@ -906,9 +914,11 @@ namespace Audio::SharedOutput
 					}
 					Close();
 					bool usedDefaultFallback = false;
-					MarkDeviceActivity();   // an open can take seconds (ASIO): stamped on both sides
+					// An open can take seconds (ASIO): stamped on both sides. Only a fresh request, or a retry that opens (a
+					// device came back): a retry failing again changes nothing, and stamping it kept the Output page frozen.
+					if (freshRequest) MarkDeviceActivity();
 					HRESULT result = FAILED(com) ? com : Open(request.requestedEndpoint, desired, usedDefaultFallback);
-					MarkDeviceActivity();
+					if (freshRequest || SUCCEEDED(result)) MarkDeviceActivity();
 					if (FAILED(result)) { Fail(result, generation); continue; }
 					{
 						std::lock_guard<std::mutex> guard(mutex);

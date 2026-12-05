@@ -9,6 +9,7 @@
 namespace Audio::SharedOutput
 {
 	std::atomic<AsioOutputDevice*> AsioOutputDevice::s_active{ nullptr };
+	std::atomic<bool> AsioOutputDevice::s_stuck{ false };
 	ASIOCallbacks AsioOutputDevice::s_callbacks = { &AsioOutputDevice::OnBufferSwitch, &AsioOutputDevice::OnSampleRateDidChange,
 		&AsioOutputDevice::OnAsioMessage, &AsioOutputDevice::OnBufferSwitchTimeInfo };
 
@@ -184,6 +185,7 @@ namespace Audio::SharedOutput
 		if (m_inFlight.load(std::memory_order_seq_cst) != 0)
 		{
 			LOG_ERROR("(ASIO OUTPUT) '" << Narrow(m_name) << "' did not leave its callback; left running detached" << std::endl);
+			s_stuck.store(true, std::memory_order_release);   // never released: an ASIO pick must not wait for it (PreviousClosing)
 			return false;   // quarantined: s_active keeps pointing here, so a stray callback still finds a valid object
 		}
 		if (m_driver && m_buffersCreated) m_driver->disposeBuffers();
