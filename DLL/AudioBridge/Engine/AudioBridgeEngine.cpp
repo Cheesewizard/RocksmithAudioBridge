@@ -43,6 +43,16 @@ namespace Audio::SharedOutput
 		// Set for the duration of one DispatchControlPreview on the calling thread: the op applies live but writes
 		// nothing to RSMods.ini (the overlay's sliders preview every drag step and save once on release).
 		thread_local bool previewOnly = false;
+		std::atomic<HRESULT> gameOutputInitializationError{ S_OK };
+
+		// The output the player picked in Switch output (op 4) this launch. The game drops and rebuilds its output
+		// client on every focus change (alt-tab, Windows key); the enumerator hook still hands CreateClient the
+		// output read from RSMods.ini at launch, so without this the rebuilt client reopened the old device and the
+		// switch looked undone. Empty until the player switches.
+		std::mutex g_pickedOutputMutex;
+		std::wstring g_pickedOutput;
+		void RememberPickedOutput(const std::wstring& endpointId) { std::lock_guard<std::mutex> guard(g_pickedOutputMutex); g_pickedOutput = endpointId; }
+		std::wstring PickedOutput() { std::lock_guard<std::mutex> guard(g_pickedOutputMutex); return g_pickedOutput; }
 
 		// NotifyCableInputFrames -> OutputSession: game blocks of cable input not yet answered with an output wake, when
 		// the last one came, and an event to wake the session's worker (auto-reset, made once for the process).
@@ -336,15 +346,6 @@ namespace Audio::SharedOutput
 			if (SUCCEEDED(response.result)) response.result = PersistCustomSetting("RocksmithGateOverride", on);
 			return true;
 		}
-		case 24:
-			// Mains-hum notch base frequency (0 = off, else 50 or 60).
-			if (!parseInteger(integer) || (integer != 0 && (integer < 20 || integer > 120))) response.result = E_INVALIDARG;
-			else
-			{
-				AsioHook::SetHumFilterBaseHz(static_cast<float>(integer));
-				response.result = PersistCustomSetting("HumFilter", integer);
-			}
-			return true;
 		case 25:
 		{
 			// Ask the proxy to bind the named real ASIO driver. A virtual proxy promotes. A proxy that already
@@ -577,6 +578,7 @@ namespace Audio::SharedOutput
 				// ResolveActiveOutput falls back to the Windows default when that device is not plugged in.
 				if (SUCCEEDED(response.result))
 				{
+					RememberPickedOutput(request.value);
 					wchar_t executable[MAX_PATH]{};
 					GetModuleFileNameW(nullptr, executable, MAX_PATH);
 					WritePrivateProfileStringW(L"Audio Bridge", L"OutputDevice", request.value,
@@ -1034,7 +1036,7 @@ namespace Audio::SharedOutput
 				{
 					// Heard after what the backend and the device hold ahead of it: the game tones' delay ends here.
 					GameToneLatency::Output(converted.data(), packetFrames,
-						GameToneLatency::Now100ns() + UINT64(physical->HeardDelayFrames()) * 10000000 / 48000);
+						GameToneLatency::Now100ns() + UINT64(physical->HeardDelayFrames()) * 10000000 / 48000, physical->ReserveExtraFrames());
 					physical->Submit(converted.data(), packetFrames, packetTimes[packetReadIndex % 2]);
 				}
 				submittedFrames += packetFrames;
@@ -1236,9 +1238,11 @@ namespace Audio::SharedOutput
 		HRESULT STDMETHODCALLTYPE Initialize(AUDCLNT_SHAREMODE mode, DWORD flags, REFERENCE_TIME, REFERENCE_TIME,
 			const WAVEFORMATEX* format, LPCGUID session) override
 		{
-			if (mode != AUDCLNT_SHAREMODE_EXCLUSIVE) return E_INVALIDARG;
-			const HRESULT result = output->Initialize(format, flags, session);
-			if (FAILED(result)) LOG_ERROR("(AUDIO ROUTING) Shared output initialization failed, HRESULT " << std::hex << result << std::dec << "; requires shared 48 kHz stereo support" << std::endl);
+			const HRESULT result = mode != AUDCLNT_SHAREMODE_EXCLUSIVE ? E_INVALIDARG : output->Initialize(format, flags, session);
+			gameOutputInitializationError.store(result);
+			if (FAILED(result)) LOG_ERROR("(AUDIO ROUTING) Game output initialization failed, HRESULT " << std::hex << result
+				<< ", flags 0x" << flags << std::dec << ", mode " << mode
+				<< ", event callback " << ((flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) != 0) << std::endl);
 			return result;
 		}
 		HRESULT STDMETHODCALLTYPE GetBufferSize(UINT32* frames) override
@@ -1321,6 +1325,16 @@ namespace Audio::SharedOutput
 		GetPrivateProfileStringW(L"Audio Bridge", L"OutputDevice", L"", value, 2048, path.c_str());
 		configuration.outputDeviceId = value;
 		return configuration;
+	}
+
+	void ReportGameOutputOpenResult(int result)
+	{
+		if (result == 0) gameOutputInitializationError.store(S_OK);
+		else
+		{
+			HRESULT expected = S_OK;
+			gameOutputInitializationError.compare_exchange_strong(expected, HRESULT_FROM_WIN32(ERROR_OPEN_FAILED));
+		}
 	}
 
 	// The control pipe is hosted for the whole process life, decoupled from routing, so the GUI
@@ -1552,6 +1566,8 @@ namespace Audio::SharedOutput
 		}
 	}
 
+	bool OutputDevicesSettling() { return DevicesSettling(); }
+
 	// While routing, the reported endpoint includes the route transport so the GUI can distinguish
 	// real-ASIO-fed output from a route fed by the virtual proxy clock.
 	std::wstring RouteEndpointTag()
@@ -1660,7 +1676,7 @@ namespace Audio::SharedOutput
 			response.result = RouteStop();
 			SaveLastOutput(L"");
 		}
-		response.outputError = S_OK;
+		response.outputError = gameOutputInitializationError.load();
 		response.dryInputReady = DrySignalRecording::IsReady() ? 1 : 0;
 		response.recordingError = OutputTap::RecordingError();
 		response.recording = OutputTap::IsRecording() && SUCCEEDED(response.recordingError) ? 1 : 0;
@@ -1700,7 +1716,7 @@ namespace Audio::SharedOutput
 		else
 		{
 			const int proxyMode = OutputTap::ProxyOutputMode();
-			const wchar_t* idleTag = proxyMode == 3 ? L"(downgrading)" : proxyMode == 2 ? L"(passthrough)" : proxyMode == 1 ? L"(silent)" : L"(starting)";
+			const wchar_t* idleTag = FAILED(response.outputError) ? L"(failed)" : proxyMode == 3 ? L"(downgrading)" : proxyMode == 2 ? L"(passthrough)" : proxyMode == 1 ? L"(silent)" : L"(starting)";
 			wcsncpy_s(response.endpoint, routeTag.empty() ? idleTag : routeTag.c_str(), _TRUNCATE);
 		}
 		if (request.operation == 18) WriteLatencyResult(response);   // overwrites file with the latency result
@@ -1889,7 +1905,8 @@ namespace Audio::SharedOutput
 		try
 		{
 			auto session = std::make_shared<OutputSession>();
-			const HRESULT result = session->Open(endpointId);
+			const std::wstring picked = PickedOutput();   // a rebuilt client keeps this launch's Switch output pick
+			const HRESULT result = session->Open(picked.empty() ? endpointId : picked);
 			if (FAILED(result)) return result;
 			*client = new AudioClient(session);
 			{

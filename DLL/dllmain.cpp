@@ -117,6 +117,70 @@ unsigned WINAPI RiffRepeaterThread() {
 
 const bool ensureForcedTopMode = false;
 
+namespace
+{
+	// The VST host (Tone designer's plugin windows) is its own process, so clicking a plugin's window moves Windows'
+	// focus away from Rocksmith. The game stops its sound when it loses focus (seen in Learn & Play's menus: its log
+	// shows the game's stream stopped on each click), so changing an amp in AmpliTube silenced everything until the
+	// overlay was hidden. Focus handed to our own host is not the player leaving the game: the deactivation is passed on as an
+	// activation, as PreventMidSongPause does in songs. Any other program taking focus behaves as before.
+	bool IsOurHostProcess(DWORD pid)
+	{
+		static DWORD lastPid = 0;
+		static bool lastResult = false;
+		if (!pid || pid == GetCurrentProcessId()) return false;
+		if (pid == lastPid) return lastResult;
+		bool result = false;
+		if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))
+		{
+			wchar_t path[MAX_PATH] = {};
+			DWORD size = MAX_PATH;
+			if (QueryFullProcessImageNameW(process, 0, path, &size))
+			{
+				const wchar_t* name = wcsrchr(path, L'\\');
+				result = _wcsicmp(name ? name + 1 : path, L"RocksmithAudioBridgeVstHost.exe") == 0;
+			}
+			CloseHandle(process);
+		}
+		lastPid = pid;
+		lastResult = result;
+		return result;
+	}
+
+	bool IsOurHostWindow(HWND window)
+	{
+		DWORD pid = 0;
+		if (window) GetWindowThreadProcessId(window, &pid);
+		return IsOurHostProcess(pid);
+	}
+
+	// Is this message the game losing focus to one of our host's windows?
+	bool LosingFocusToOurHost(UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		switch (msg)
+		{
+		case WM_ACTIVATEAPP:   // lParam: the thread of the program being activated
+		{
+			if (wParam) return false;
+			const DWORD thread = static_cast<DWORD>(lParam);
+			DWORD pid = 0;
+			if (HANDLE handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, thread)) { pid = GetProcessIdOfThread(handle); CloseHandle(handle); }
+			return IsOurHostProcess(pid);
+		}
+		case WM_ACTIVATE:      // lParam: the window being activated (may be null across threads)
+			if (LOWORD(wParam) != WA_INACTIVE) return false;
+			return IsOurHostWindow(lParam ? reinterpret_cast<HWND>(lParam) : GetForegroundWindow());
+		case WM_NCACTIVATE:
+			if (wParam) return false;
+			return IsOurHostWindow(GetForegroundWindow());
+		case WM_KILLFOCUS:     // wParam: the window receiving focus (null across threads)
+			return IsOurHostWindow(wParam ? reinterpret_cast<HWND>(wParam) : GetForegroundWindow());
+		default:
+			return false;
+		}
+	}
+}
+
 /// <summary>
 /// Handle Keypress Inputs. Used to toggle mods on / off. WARNING: RUNS (almost) EVERY FRAME
 /// </summary>
@@ -162,6 +226,19 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM keyPressed, LPARAM lParam) {
 		const bool isKey = (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || msg == WM_CHAR);
 		if ((io.WantCaptureMouse && isMouse) || (io.WantCaptureKeyboard && isKey))
 			return true;
+	}
+
+	// Focus handed to a Tone designer plugin window: the game stays "in front", so its sound keeps playing.
+	if (LosingFocusToOurHost(msg, keyPressed, lParam)) {
+		if (msg == WM_ACTIVATEAPP) LOG_INFO("(FOCUS) A plugin window took focus; the game keeps playing" << std::endl);
+		switch (msg) {
+			case WM_NCACTIVATE:
+			case WM_ACTIVATEAPP:
+			case WM_ACTIVATE:
+				return CallWindowProc(D3DHooks::oWndProc, hWnd, msg, TRUE, lParam);
+			case WM_KILLFOCUS:
+				return false;
+		}
 	}
 
 	if (Settings::ReturnSettingValue("PreventMidSongPause") == "on" && D3DHooks::cachedIsInSong) {

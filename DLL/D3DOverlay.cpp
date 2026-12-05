@@ -572,7 +572,8 @@ void GameOverlay::DisplayAudioDiagnostics()
 	if (Overlay::IsLatencyReadoutEnabled())
 	{
 		const ExternalAmp::Snapshot amp = ExternalAmp::GetSnapshot();
-		const bool ampPlaying = amp.cableHost && amp.enabled && !amp.comparing && amp.link.linkOpen && amp.link.connected;
+		// amp.enabled is the "Use an external app" switch only; the Tone designer plays whatever it says (ExternalAmp's tick).
+		const bool ampPlaying = amp.cableHost && (amp.enabled || amp.toneDesigner) && !amp.comparing && amp.link.linkOpen && amp.link.connected;
 		if (ampPlaying && amp.cableLatencyMs > 0.0f)
 		{
 			// The DAW convention: input (the cable read), output (Tone designer to speaker), total. Rounded once and
@@ -584,8 +585,31 @@ void GameOverlay::DisplayAudioDiagnostics()
 		}
 		else if (amp.cableHost && !ampPlaying && Audio::GameToneLatency::Available())
 		{
-			latencyEstimate << L"GAME TONES  ~" << std::fixed << std::setprecision(0) << Audio::GameToneLatency::CurrentMs() << (Audio::GameToneLatency::Guessed() ? L" ms GUESS" : L" ms EST");
+			latencyEstimate << L"GAME TONES  ~" << std::fixed << std::setprecision(0) << Audio::GameToneLatency::CurrentMs() << L" ms EST";
 			showLatencyReadout = true;
+		}
+		else if (!amp.cableHost && amp.asioInMs + amp.asioOutMs > 0.0f)
+		{
+			// ASIO mode: the driver's reported input and output latency, plus the amp link's blocks while an amp sim
+			// plays. With the game's amp playing, the game's own processing goes on top (its two blocks at the ASIO buffer
+			// size plus the part measured on the cable, else a guess: GameToneLatency::GameOwnMs), so the two compare.
+			const bool linkPlaying = amp.link.connected && !amp.comparing;
+			const int rate = amp.link.sampleRate > 0 ? amp.link.sampleRate : AmpLink::kSampleRate;
+			const double linkMs = linkPlaying && amp.link.frames > 0 ? amp.link.frames * (amp.link.latencyBlocks > 1 ? 2 : 1) * 1000.0 / rate : 0.0;
+			const long input = std::lround(amp.asioInMs);
+			if (linkPlaying) {
+				const long total = std::lround(amp.asioInMs + amp.asioOutMs + linkMs);
+				latencyEstimate << L"ASIO LATENCY  IN " << input << L"  OUT " << total - input << L"  TOTAL ~" << total << L" ms";
+			}
+			else {
+				const float blockMs = (amp.link.frames > 0 ? amp.link.frames : 128) * 1000.0f / rate;
+				const bool measured = Audio::GameToneLatency::Valid();   // timed from picks in the last minute (ASIO feed)
+				const float gameOwn = measured ? Audio::GameToneLatency::MedianMs() : Audio::GameToneLatency::GameOwnMs(blockMs);
+				const long total = std::lround(amp.asioInMs + amp.asioOutMs + gameOwn);
+				latencyEstimate << L"GAME TONES  ~" << total << L" ms EST";
+			}
+			// No game tones figure until the game's own part is measured on this PC (never the built-in guess).
+			showLatencyReadout = linkPlaying || Audio::GameToneLatency::Valid() || !Audio::GameToneLatency::GameOwnGuessed();
 		}
 	}
 

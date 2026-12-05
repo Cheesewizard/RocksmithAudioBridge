@@ -104,6 +104,13 @@
     <Compile Include="GUI.Designer.cs">
       <DependentUpon>GUI.cs</DependentUpon>
     </Compile>
+    <!-- Optional developer-only file, absent from the repository: the developer's own test folders. Debug installer
+         builds only. A Debug installer embeds the same payload as a Release one (Properties\Resources.resx points at
+         Resources\Master and Resources\Release), so a developer installer needs nothing else. Release and Master
+         installers never contain it, whatever is passed on the command line (GuardNoPrivateFile below). -->
+    <Compile Include="GUI.Private.cs" Condition="Exists('GUI.Private.cs') And '$(Configuration)' == 'Debug'">
+      <DependentUpon>GUI.cs</DependentUpon>
+    </Compile>
     <Compile Include="MainFunction.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="GUI.resx">
@@ -239,4 +246,9 @@
   </Target>
   <Import Project="..\packages\Costura.Fody.6.0.0\build\Costura.Fody.targets" Condition="Exists('..\packages\Costura.Fody.6.0.0\build\Costura.Fody.targets')" />
   <Import Project="..\packages\Fody.6.9.1\build\Fody.targets" Condition="Exists('..\packages\Fody.6.9.1\build\Fody.targets')" />
+  <!-- The public installer must never carry the developer-only GUI.Private.cs: a non-Debug build that would compile it
+       fails here instead of shipping it. -->
+  <Target Name="GuardNoPrivateFile" BeforeTargets="CoreCompile" Condition="'$(Configuration)' != 'Debug'">
+    <Error Condition="'@(Compile->AnyHaveMetadataValue(&quot;Filename&quot;, &quot;GUI.Private&quot;))' == 'true'" Text="GUI.Private.cs is developer-only and must never be in a $(Configuration) installer." />
+  </Target>
 </Project>

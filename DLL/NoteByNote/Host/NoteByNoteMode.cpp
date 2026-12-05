@@ -12,6 +12,10 @@ namespace
 	std::mutex controllerMutex;
 	bool isAutomaticEnabled = false;
 	std::atomic<bool> automaticEnabledSnapshot{ false };
+	// GameState::currentMenu is a std::string written on MainThread; the scoring thread and the lifecycle thread
+	// read these copies instead (PublishMenuState).
+	std::atomic<bool> inSongModesSnapshot{ false };
+	std::atomic<bool> practicingSnapshot{ false };
 	std::string selectedArrangement = "lead";
 	std::string automaticTargetText;
 
@@ -394,26 +398,33 @@ bool NoteByNoteProbe::IsAutomaticEnabledFast()
 	return automaticEnabledSnapshot.load(std::memory_order_relaxed);
 }
 
-bool NoteByNoteProbe::IsFreezeActive()
+void NoteByNoteProbe::PublishMenuState()
 {
-	if (!IsAutomaticEnabled()) return false;
-	const bool practicing = GameState::Menus::IsInSongModes()
-		&& !GameState::Menus::IsInRiffRepeaterMenus();
+	const bool inSongModes = GameState::Menus::IsInSongModes();
+	const bool practicing = inSongModes && !GameState::Menus::IsInRiffRepeaterMenus();
+	inSongModesSnapshot.store(inSongModes, std::memory_order_relaxed);
+	practicingSnapshot.store(practicing, std::memory_order_relaxed);
+
 	static std::string lastLoggedMenu;
-	if (GameState::currentMenu != lastLoggedMenu)
+	if (IsAutomaticEnabledFast() && GameState::currentMenu != lastLoggedMenu)
 	{
 		lastLoggedMenu = GameState::currentMenu;
 		LOG_INFO("(NBN LIFECYCLE) menu=" << GameState::currentMenu
 			<< " practicing=" << practicing
 			<< " -> freeze " << (practicing ? "ALLOWED" : "blocked") << "." << std::endl);
 	}
-	return practicing;
+}
+
+bool NoteByNoteProbe::IsFreezeActive()
+{
+	if (!IsAutomaticEnabled()) return false;
+	return practicingSnapshot.load(std::memory_order_relaxed);
 }
 
 void NoteByNoteProbe::TickLifecycle()
 {
 	static uint32_t outOfSongTicks = 0;
-	if (!IsAutomaticEnabled() || GameState::Menus::IsInSongModes())
+	if (!IsAutomaticEnabled() || inSongModesSnapshot.load(std::memory_order_relaxed))
 	{
 		outOfSongTicks = 0;
 		return;
@@ -421,8 +432,7 @@ void NoteByNoteProbe::TickLifecycle()
 	constexpr uint32_t RETIRE_AFTER_TICKS = 15;
 	if (++outOfSongTicks >= RETIRE_AFTER_TICKS)
 	{
-		LOG_INFO("(NBN LIFECYCLE) Sustained absence from the song/RR context (menu="
-			<< GameState::currentMenu << ", " << outOfSongTicks
+		LOG_INFO("(NBN LIFECYCLE) Sustained absence from the song/RR context (" << outOfSongTicks
 			<< " ticks); retiring Note by Note." << std::endl);
 		outOfSongTicks = 0;
 		DisableAutomatic();

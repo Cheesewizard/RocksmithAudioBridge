@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "CableInput.hpp"
+#include "PortAudioStream.hpp"
+#include "AudioBridge/Engine/CableGamePeriod.hpp"
 #include "AudioBridge/Engine/AudioBridgeEngine.hpp"
 #include "AudioBridge/Engine/OutputTap.hpp"
 #include "AudioBridge/Devices/DeviceEnumeratorHook.hpp"
@@ -27,25 +29,27 @@ namespace Audio::CableInput
 
 		// PortAudio v19 (2012) public structs, 32-bit layout, matching the game's
 		// Pa_OpenStream calls.
-		struct PaStreamParameters
+		// The full 32-byte block the game itself builds when Rocksmith.ini has ExclusiveMode=1 (the
+		// structure above plus threadPriority). With ExclusiveMode=0 the game passes no block at all,
+		// and the game's PortAudio only accepts size 0x20, hostApiType 13 (WASAPI), version 1.
+		struct GameWasapiStreamInfo
 		{
-			int device;
-			int channelCount;
-			unsigned long sampleFormat;
-			double suggestedLatency;
-			void* hostApiSpecificStreamInfo;
+			PaWasapiStreamInfo info;
+			int threadPriority;
 		};
+		static_assert(sizeof(GameWasapiStreamInfo) == 0x20, "must match the game's PaWasapiStreamInfo");
 
-		struct PaWasapiStreamInfo
+		// Fills the block the way the game does (exclusive flag included only when asked), so an
+		// ExclusiveMode=0 open reaches PortAudio in the same shape as an ExclusiveMode=1 open.
+		GameWasapiStreamInfo MakeGameStreamInfo(unsigned long flags)
 		{
-			unsigned long size;
-			int hostApiType;
-			unsigned long version;
-			unsigned long flags;
-			unsigned long channelMask;
-			void* hostProcessorOutput;
-			void* hostProcessorInput;
-		};
+			GameWasapiStreamInfo block{};
+			block.info.size = sizeof(GameWasapiStreamInfo);
+			block.info.hostApiType = 13;
+			block.info.version = 1;
+			block.info.flags = flags;
+			return block;
+		}
 
 		using PaOpenStream_t = int(__cdecl*)(
 			void** stream,
@@ -1340,6 +1344,22 @@ namespace Audio::CableInput
 			const PaStreamParameters* outputParameters, double sampleRate, unsigned long framesPerBuffer,
 			unsigned long streamFlags, void* streamCallback, void* userData)
 		{
+			// Rocksmith.ini ExclusiveMode=0: the game sends no WASAPI block. Every cable path below
+			// needs one (routing to mark the virtual output exclusive, capture to pick its client), so
+			// supply the block the game builds itself with ExclusiveMode=1. Input gets flags 0 (the
+			// game's own shared request); each capture path sets or clears the exclusive flag as before.
+			// The real device stays owned by the bridge engine, so the ini setting no longer matters
+			// in cable mode. Without this, routing refused the output open ("No audio output device").
+			PaStreamParameters suppliedInput{};
+			GameWasapiStreamInfo suppliedInputInfo{};
+			if (inputParameters != nullptr && outputParameters == nullptr
+				&& inputParameters->hostApiSpecificStreamInfo == nullptr && !inputOwnedByAsio)
+			{
+				suppliedInput = *inputParameters;
+				suppliedInputInfo = MakeGameStreamInfo(0);
+				suppliedInput.hostApiSpecificStreamInfo = &suppliedInputInfo;
+				inputParameters = &suppliedInput;
+			}
 			auto* streamInfo = (inputParameters != nullptr)
 				? reinterpret_cast<PaWasapiStreamInfo*>(const_cast<void*>(inputParameters->hostApiSpecificStreamInfo))
 				: nullptr;
@@ -1360,23 +1380,37 @@ namespace Audio::CableInput
 			}
 			if (outputOnlyOpen && routingConfiguration.enabled)
 			{
-				if (!persistentOutputEnabled || !outputParameters->hostApiSpecificStreamInfo)
+				if (!persistentOutputEnabled)
 				{
-					LOG_ERROR("(AUDIO ROUTING) Refusing output open: permanent bridge output is not installed or stream information is missing." << std::endl);
+					LOG_ERROR("(AUDIO ROUTING) Refusing output open: permanent bridge output is not installed." << std::endl);
+					SharedOutput::ReportGameOutputOpenResult(-9999);
 					return -9999;
 				}
 				PaStreamParameters parameters = *outputParameters;
+				const GameWasapiStreamInfo suppliedOutputInfo = MakeGameStreamInfo(PA_WASAPI_EXCLUSIVE);
+				if (!parameters.hostApiSpecificStreamInfo)
+				{
+					// ExclusiveMode=0 (see the input note above): open exactly as an ExclusiveMode=1 game would.
+					parameters.hostApiSpecificStreamInfo = const_cast<GameWasapiStreamInfo*>(&suppliedOutputInfo);
+					LOG_INFO("(AUDIO ROUTING) Game sent no WASAPI stream information (ExclusiveMode=0); using the game's own exclusive block" << std::endl);
+				}
 				const auto* callerInfo = static_cast<const PaWasapiStreamInfo*>(parameters.hostApiSpecificStreamInfo);
-				if (callerInfo->size < offsetof(PaWasapiStreamInfo, flags) + sizeof(callerInfo->flags) || callerInfo->size > 4096) return -9999;
+				if (callerInfo->size < offsetof(PaWasapiStreamInfo, flags) + sizeof(callerInfo->flags) || callerInfo->size > 4096)
+				{
+					LOG_ERROR("(AUDIO ROUTING) Refusing output open: invalid WASAPI stream information size " << callerInfo->size << std::endl);
+					SharedOutput::ReportGameOutputOpenResult(-9999);
+					return -9999;
+				}
 				// Preserve fields added after the prefix known to this mod.
 				std::vector<byte> infoStorage(callerInfo->size);
 				std::memcpy(infoStorage.data(), callerInfo, callerInfo->size);
 				auto* info = reinterpret_cast<PaWasapiStreamInfo*>(infoStorage.data());
-				info->flags |= PA_WASAPI_EXCLUSIVE;
+				ConfigureGameStreamTiming(parameters, *info);
 				parameters.hostApiSpecificStreamInfo = info;
 				const int result = originalPaOpenStream(stream, inputParameters, &parameters, sampleRate,
-					framesPerBuffer, streamFlags, streamCallback, userData);
+					CableGamePeriod::Frames(), streamFlags, streamCallback, userData);
 				LOG_INFO("(AUDIO ROUTING) Game output stream open result " << result << std::endl);
+				SharedOutput::ReportGameOutputOpenResult(result);
 				return result;
 			}
 			if (!inputOnlyOpen || inputOwnedByAsio)
@@ -1400,10 +1434,19 @@ namespace Audio::CableInput
 			const unsigned long callerFlags = streamInfo->flags;
 			if (persistentInputEnabled)
 			{
-				streamInfo->flags = callerFlags | PA_WASAPI_EXCLUSIVE;
-				const int result = originalPaOpenStream(stream, inputParameters, outputParameters, sampleRate,
-					framesPerBuffer, streamFlags, streamCallback, userData);
-				streamInfo->flags = callerFlags;
+				PaStreamParameters parameters = *inputParameters;
+				if (streamInfo->size < sizeof(PaWasapiStreamInfo) || streamInfo->size > 4096)
+				{
+					LOG_ERROR("(PERSISTENT INPUT) Refusing capture open: invalid WASAPI stream information size " << streamInfo->size << std::endl);
+					return -9999;
+				}
+				std::vector<byte> infoStorage(streamInfo->size);
+				std::memcpy(infoStorage.data(), streamInfo, streamInfo->size);
+				auto* info = reinterpret_cast<PaWasapiStreamInfo*>(infoStorage.data());
+				ConfigureGameStreamTiming(parameters, *info);
+				parameters.hostApiSpecificStreamInfo = info;
+				const int result = originalPaOpenStream(stream, &parameters, outputParameters, sampleRate,
+					CableGamePeriod::Frames(), streamFlags, streamCallback, userData);
 				LOG_INFO("(PERSISTENT INPUT) Game capture open result " << result << std::endl);
 				return result;
 			}
@@ -1601,7 +1644,13 @@ namespace Audio::CableInput
 		modernInputEnabled = !inputOwnedByAsio;
 		if (inputOwnedByAsio)
 			LOG_INFO("(CABLE INPUT) RS_ASIO owns capture; the Audio Bridge ASIO driver reads the cable itself" << std::endl);
-		auto* target = reinterpret_cast<byte*>(Offsets::func_PortAudioOpenStream.Get());
+		// Only on a build whose address can be trusted: an unknown exe falls back to September's offsets, and a
+		// September exe Windows relocated (Mandatory ASLR loads it away from 0x400000) has its absolute address pointing
+		// into other code. Either way input stays stock instead of a jump being written into unrelated bytes.
+		const bool september = IsExactGameBuild(VersionType::RemasteredSeptember2022);
+		const bool trustedAddress = IsExactGameBuild(VersionType::LPDecember2024)
+			|| (september && reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) == 0x00400000);
+		auto* target = trustedAddress ? reinterpret_cast<byte*>(Offsets::func_PortAudioOpenStream.Get()) : nullptr;
 		if (target == nullptr)
 		{
 			if (inputOwnedByAsio) PersistentInput::Install(L"", L"", false, false, PersistentInput::EnumeratorSource::RsAsio);
@@ -1611,7 +1660,7 @@ namespace Audio::CableInput
 		}
 
 		originalPaOpenStream = reinterpret_cast<PaOpenStream_t>(
-			DetourFunction(target, reinterpret_cast<byte*>(&Hook_PaOpenStream)));
+			MemUtil::DetourFunction(target, reinterpret_cast<byte*>(&Hook_PaOpenStream)));
 		if (originalPaOpenStream == nullptr)
 		{
 			if (inputOwnedByAsio) PersistentInput::Install(L"", L"", false, false, PersistentInput::EnumeratorSource::RsAsio);

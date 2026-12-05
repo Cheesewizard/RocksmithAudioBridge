@@ -4,6 +4,7 @@
 #include "AudioBridge/Input/RocksmithGate.hpp"
 #include "NoteByNote/Host/ControllerBridge.hpp"
 #include "NoteByNote/Ml/MlAudioExporter.hpp"
+#include "NoteByNote/Host/NoteByNoteMode.hpp"
 #include "AudioBridge/Cable/CableInput.hpp"
 #include "AudioBridge/Input/InputCaptureHook.hpp"
 #include "AudioBridge/Engine/OutputTap.hpp"
@@ -270,19 +271,16 @@ namespace ModManager {
 		const int inputGainTenths = Settings::GetModSetting("AsioInputGain");
 		const int suppressorThresholdTenths = Settings::GetModSetting("NoiseGateThreshold");
 		const int compressorStrength = Settings::GetModSetting("CompressorStrength");
-		const int humFilterBaseHz = Settings::GetModSetting("HumFilter");
 		Audio::AsioHook::SetInputGainDb(inputGainTenths / 10.0f);
 		Audio::AsioHook::SetNoiseGateThresholdDb(suppressorThresholdTenths / 10.0f);
 		Audio::AsioHook::SetCompressorStrength(compressorStrength / 100.0f);
-		Audio::AsioHook::SetHumFilterBaseHz(static_cast<float>(humFilterBaseHz));
 		LOG_INFO("[InputCapture] Startup conditioner configured: gain " << inputGainTenths / 10.0f
 			<< " dB, suppressor " << suppressorThresholdTenths / 10.0f
-			<< " dBFS, compressor " << compressorStrength
-			<< "%, hum filter " << humFilterBaseHz << " Hz." << std::endl);
+			<< " dBFS, compressor " << compressorStrength << "%." << std::endl);
 
 		// The conditioner shares the Drop Pedal capture hook, but it must also run when Drop Pedal is off.
 		if (!skipAudio && (inputGainTenths != 0 || suppressorThresholdTenths != 0
-			|| compressorStrength != 0 || humFilterBaseHz != 0))
+			|| compressorStrength != 0))
 		{
 			Audio::AsioHook::Install();
 			inputConditionerHookActive = true;
@@ -490,6 +488,7 @@ namespace ModManager {
 	void HandlePostGameLoadedMods(GameLoopState& state)
 	{
 		GameState::currentMenu = GameState::GetCurrentMenu(); // This loads without checking if memory is safe... This can cause crashes if used when GameLoaded is false.
+		NoteByNoteProbe::PublishMenuState();
 
 		HandleExternalMonitor(state);
 		HandleRocksmithGate();

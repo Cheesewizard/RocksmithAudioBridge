@@ -19,6 +19,20 @@ namespace Audio::SharedOutput
 {
 	using EndpointFactory = std::function<HRESULT(std::wstring&, IAudioClient3**)>;
 
+	// When an output was last opening, failing or reopening, or Windows last reported a device change. The overlay's
+	// Output page holds its device scan (OutputDevices::Enumerate, property reads on every endpoint) until this has
+	// been quiet for a few seconds. Seen as a crash: a USB interface used as the ASIO output dropped off the bus (its driver
+	// stopped calling back, the reopen timed out); the scan sat seconds inside Windows' property store for that endpoint, then Windows' own
+	// audio code called freed memory on the scan thread. Reading endpoints while they are being torn down is the
+	// part we control, so we wait for the devices to settle instead.
+	inline std::atomic<ULONGLONG> g_deviceActivityAt{ 0 };
+	inline void MarkDeviceActivity() { g_deviceActivityAt.store(GetTickCount64(), std::memory_order_relaxed); }
+	inline bool DevicesSettling(ULONGLONG quietMs = 3000)
+	{
+		const ULONGLONG last = g_deviceActivityAt.load(std::memory_order_relaxed);
+		return last != 0 && GetTickCount64() - last < quietMs;
+	}
+
 	class OutputNotifications final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMMNotificationClient, Microsoft::WRL::FtmBase>
 	{
 	public:
@@ -26,11 +40,12 @@ namespace Audio::SharedOutput
 		HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override
 		{
 			if (flow == eRender && role == eConsole) changed.store(true);
+			MarkDeviceActivity();
 			return S_OK;
 		}
-		HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { changed.store(true); return S_OK; }
-		HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { changed.store(true); return S_OK; }
-		HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { changed.store(true); return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { changed.store(true); MarkDeviceActivity(); return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { changed.store(true); MarkDeviceActivity(); return S_OK; }
+		HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { changed.store(true); MarkDeviceActivity(); return S_OK; }
 		HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 	};
 
@@ -88,6 +103,10 @@ namespace Audio::SharedOutput
 
 		void Launch()
 		{
+			// Every backend after the launch's first is the game rebuilding its output client (it does on each focus
+			// change). The one it replaces may still hold the device for a moment; see Open.
+			static std::atomic<unsigned> launches{ 0 };
+			if (launches.fetch_add(1) > 0) handOverUntil = GetTickCount64() + kHandOverMs;
 			std::thread([self = shared_from_this()]()
 			{
 				try { self->Run(); }
@@ -115,6 +134,9 @@ namespace Audio::SharedOutput
 			status.activeEndpoint.clear();
 			status.outputMode = 0;
 			status.outputBufferFrames = 0;
+			// The player's pick gets the same hand-over as a rebuilt client: a driver just replugged can answer "No
+			// hardware was found" for a moment, and falling back at once bounced the pick straight to the Windows output.
+			handOverUntil = GetTickCount64() + kHandOverMs;
 			++status.generation;
 			status.state = BackendState::Opening;
 			status.error = E_PENDING;
@@ -227,11 +249,15 @@ namespace Audio::SharedOutput
 
 		// The recorder's game track, taken as the device is filled: the game plus the Tone designer's guitar, which is
 		// mixed in here and so was missing from a track taken where the game hands its sound over. Other
-		// programs' sound (AppAudioMix) is added after this, so a take does not record YouTube or Discord.
+		// programs' sound (AppAudioMix, exclusive mode) is added after this, so a take does not record YouTube or Discord.
 		void SetRecorder(std::shared_ptr<RecordingSession> session) { std::atomic_store(&recordTap, std::move(session)); }
 		// Frames between a game packet handed over now and the speaker: the FIFO plus what the device holds (Windows'
 		// padding) or will hold (the ASIO / exclusive device's own delay). For GameToneLatency.
 		UINT32 HeardDelayFrames() const { return heardDelayFrames.load(std::memory_order_relaxed); }
+		// Of that, the frames only the loading reserve (OutputReserve) holds above the lean queue: 0 in songs and while the
+		// game's amp is played in menus. GameToneLatency leaves them out of the game tones' estimate: in menus while the
+		// Tone designer plays the reserve is on, but it drops the moment the game's sound has to be fast.
+		UINT32 ReserveExtraFrames() const { return reserveExtraFrames.load(std::memory_order_relaxed); }
 
 		bool ConfigureOutputGuard(bool limiterOn, float ceiling, bool agcOn, float target)
 		{
@@ -265,6 +291,7 @@ namespace Audio::SharedOutput
 		void ResetReserve()
 		{
 			reserveOn = status.reserveOn = false;
+			reserveExtraFrames.store(0, std::memory_order_relaxed);
 			ageLimitMs = 40;
 			leanAskedAt = quietSince = 0;
 			lastSubmittedAt = 0;
@@ -326,7 +353,12 @@ namespace Audio::SharedOutput
 				}
 			}
 			if (report) LOG_ERROR("(AUDIO ROUTING) Physical output recovery, HRESULT " << std::hex << error << std::dec << std::endl);
-			nextRetry = GetTickCount64() + 1000;
+			// A new failure is device activity (the Output page holds its scan); the same failure again on a retry is not,
+			// or retries every second would keep the page's device list from ever refreshing while outputs fail.
+			if (report) MarkDeviceActivity();
+			// Waiting for our own previous ASIO output to close (Open): try every 100 ms, so the pick opens as soon as it
+			// lets go instead of up to a second later. Anything else: once a second.
+			nextRetry = GetTickCount64() + (asioWaitSince ? 100 : 1000);
 			Close();
 		}
 
@@ -334,8 +366,32 @@ namespace Audio::SharedOutput
 		{
 			usedDefaultFallback = false;
 			HRESULT result = OpenAttempt(endpoint, desired);
+			// Waiting only while this pick is an ASIO driver our own previous ASIO output still blocks. Anything else
+			// (it opened, another kind of output, the previous one gone or stuck for good) clears the wait, so a stale
+			// mark can neither keep a non-ASIO retry at 100 ms nor shorten the next ASIO pick's wait.
+			const bool waitingForAsio = FAILED(result) && AsioOutputDevice::IsAsioEndpoint(endpoint) && AsioOutputDevice::PreviousClosing();
+			if (!waitingForAsio) asioWaitSince = 0;
 			if (SUCCEEDED(result)) fallbackReported = false;
 			if (SUCCEEDED(result) || endpoint.empty() || !allowDefaultFallback) return result;
+			// A rebuilt client's output can still be held by the backend it replaces (an ASIO driver opens once per
+			// process, an exclusive device once per system). Falling back here adopted the Windows default for good, so
+			// an alt-tab undid the player's Switch output pick: keep retrying the pick (every second) for a short while.
+			const ULONGLONG now = GetTickCount64();
+			// An ASIO pick blocked by our own previous ASIO output, still closing: some drivers take many seconds to let
+			// go (an M-Track took 2 to 17 s after each focus change, so the 4 s hand-over ran out and the player was left
+			// on the Windows output). Wait for it, up to kAsioReleaseWaitMs, and keep the hand-over open a little past
+			// its release: right after, a driver can still answer "No hardware was found" for a moment.
+			if (waitingForAsio)
+			{
+				if (!asioWaitSince) asioWaitSince = now;
+				if (now - asioWaitSince < kAsioReleaseWaitMs)
+				{
+					handOverUntil = (std::max)(handOverUntil.load(), now + kHandOverMs);
+					return result;
+				}
+			}
+			if (now < handOverUntil) return result;
+			asioWaitSince = 0;
 
 			// Retried every second while no output is available; report it once until an output opens again.
 			if (!fallbackReported)
@@ -423,7 +479,6 @@ namespace Audio::SharedOutput
 				return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_AVAILABLE);
 			}
 			asio = std::move(device);
-			AppAudioMix::Start();   // here, not in AsioFill: it reads the registry and starts a thread
 			period = bufferFrames = asio->BufferFrames();
 			// What this buffer waits before it is heard: the driver's own output latency (the ASIO convention includes the
 			// buffer), or one buffer when it reports none.
@@ -553,6 +608,7 @@ namespace Audio::SharedOutput
 				// Room left for the reserve: none for a buffer over half the FIFO, where it stays at the lean queue.
 				const UINT32 room = headroom * 2 < CAPACITY ? CAPACITY - headroom * 2 : 0;
 				const UINT32 target = reserveOn ? (std::max)(lean, (std::min)(room, OutputReserve::kFrames)) : lean;
+				reserveExtraFrames.store(target - lean, std::memory_order_relaxed);
 				if (count > target + headroom) DropOldest(count - target);
 				// Quiet for 20 ms with the reserve under half (and the game delivering): slip silence in ahead of what is queued.
 				if (reserveOn && count && quietSince && now - quietSince >= 20 && count * 2 < target)
@@ -627,8 +683,9 @@ namespace Audio::SharedOutput
 			std::fill(staging.begin() + produced * 2, staging.begin() + frames * 2, 0.0f);
 			CableAmpLink::Render(staging.data(), frames, asioDeviceDelay, frames);   // the Tone designer's return on the cable (no-op otherwise)
 			RecordHeard(frames);
-			// Other programs' sound: they cannot play on a device held exclusively or through ASIO (AppAudioMix).
-			AppAudioMix::Mix(staging.data(), frames);
+			// Other programs' sound: they cannot play on a device held exclusively (AppAudioMix). An ASIO interface's driver
+			// still plays Windows' sound alongside, so mixing it in there too would double it as an echo.
+			if (exclusive) AppAudioMix::Mix(staging.data(), frames);
 			ApplyOutputGuard(frames);
 			// Exclusive mode skips Windows' own volume: on a device without hardware volume the Output page's device
 			// volume is applied here (DeviceVolume).
@@ -724,6 +781,7 @@ namespace Audio::SharedOutput
 				count -= consumed;
 				status.queuedFrames = count;
 				heardDelayFrames.store(count + padding + frames, std::memory_order_relaxed);
+				reserveExtraFrames.store(0, std::memory_order_relaxed);   // Windows' shared output keeps no reserve
 			}
 			if (frames)
 			{
@@ -841,6 +899,7 @@ namespace Audio::SharedOutput
 				if (!request.generation) continue;
 				if (generation != request.generation || (!client && !asio && !exclusive && GetTickCount64() >= nextRetry))
 				{
+					const bool freshRequest = generation != request.generation;   // not a retry of the same request
 					generation = request.generation;
 					UINT32 desired = 0;
 					bool run = false;
@@ -855,7 +914,11 @@ namespace Audio::SharedOutput
 					}
 					Close();
 					bool usedDefaultFallback = false;
+					// An open can take seconds (ASIO): stamped on both sides. Only a fresh request, or a retry that opens (a
+					// device came back): a retry failing again changes nothing, and stamping it kept the Output page frozen.
+					if (freshRequest) MarkDeviceActivity();
 					HRESULT result = FAILED(com) ? com : Open(request.requestedEndpoint, desired, usedDefaultFallback);
+					if (freshRequest || SUCCEEDED(result)) MarkDeviceActivity();
 					if (FAILED(result)) { Fail(result, generation); continue; }
 					{
 						std::lock_guard<std::mutex> guard(mutex);
@@ -970,6 +1033,7 @@ namespace Audio::SharedOutput
 		void RecordHeard(uint32_t frames) { if (auto tap = std::atomic_load(&recordTap)) tap->SubmitWet(staging.data(), frames); }
 		std::atomic<UINT32> gamePacketFrames{ 480 };             // what the game delivers at a time (OutputSession)
 		std::atomic<UINT32> heardDelayFrames{ 0 };               // HeardDelayFrames
+		std::atomic<UINT32> reserveExtraFrames{ 0 };             // ReserveExtraFrames
 		std::unique_ptr<AsioOutputDevice> asio;                  // Cable mode on an ASIO interface's own driver (OpenAsio)
 		std::unique_ptr<ExclusiveOutputDevice> exclusive;        // Cable mode on a Windows device in exclusive mode (OpenExclusive)
 		std::string exclusiveFailure;                            // backend thread: why the last exclusive open failed
@@ -1013,5 +1077,10 @@ namespace Audio::SharedOutput
 		ULONGLONG nextRetry = 0, lastPump = 0;
 		bool started = false;
 		bool fallbackReported = false;
+		static constexpr ULONGLONG kHandOverMs = 4000;
+		static constexpr ULONGLONG kAsioReleaseWaitMs = 30000;   // longest wait for our own previous ASIO output to close
+		// No default fallback before this: a rebuilt client's hand-over (Launch), or the player's own pick (Request).
+		std::atomic<ULONGLONG> handOverUntil{ 0 };
+		ULONGLONG asioWaitSince = 0;   // backend thread: since when an ASIO pick has waited for the previous one (Open)
 	};
 }

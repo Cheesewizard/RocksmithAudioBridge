@@ -19,8 +19,8 @@ namespace Audio
 		// capture hook can preserve the original packet exactly during bypass.
 		virtual bool Process(float* samples, uint32_t frameCount) = 0;
 
-		// Reported processing delay in frames; zero when bypassed. This is not
-		// an end-to-end hardware latency measurement.
+		// Reported processing delay in frames, the same whether processing or bypassed (the mod
+		// framework's audio chain requires that). Not an end-to-end hardware latency measurement.
 		virtual uint32_t GetLatencyFrames() const = 0;
 	};
 }

@@ -1,3 +1,48 @@
+# Rocksmith Audio Bridge 4.3 release notes
+
+The mod now runs on the **Learn & Play** edition of Rocksmith 2014 Remastered, ASIO interfaces whose driver is 64-bit only can be used, and the latency readout works in ASIO mode too. The Input page now has a tab for each player. To update, run the installer over your existing install; your `RSMods.ini` settings and key bindings are kept.
+
+## RS_ASIO
+ASIO users need [RS_ASIO](https://github.com/mdias/rs_asio/releases) 0.6.1 or newer; 0.7.2 or newer is recommended. The settings app's Audit tab checks this for you.
+
+## New
+
+### Learn & Play support
+The mod now supports the Learn & Play edition of Rocksmith 2014 Remastered (the December 2024 update) with every feature: the Audio Bridge, the Tone designer, Note by Note, Drop Pedal and Speaker Mode, Riff Repeater and the Real Tone Cable. The September build of the game keeps working as before.
+
+### 64-bit ASIO drivers
+Some interfaces only install a 64-bit ASIO driver, which 32-bit Rocksmith cannot load. The bridge now runs such a driver in a separate 64-bit program and plays the game through it.
+- **Switch output** on the Output page now lists these interfaces too, and labels every ASIO interface **ASIO 32-bit** or **ASIO 64-bit**. Pick a 64-bit one and the bridge opens it live, like any other.
+- A 64-bit driver plays one buffer later than a 32-bit one. When an interface has both builds, the bridge keeps using the 32-bit one.
+- This needs `RS_ASIO.ini` pointed at the Audio Bridge (the Audit tab's **Set up for me** does this). In Cable mode, the ASIO output for the game's sound still lists 32-bit drivers only.
+- The settings app's interface picker and **Set up for me** list these interfaces too.
+- If the driver stops answering, or its 64-bit program is closed (an antivirus can do this to `RocksmithAudioBridgeDriverHost.exe`), the bridge says which, not just an error number.
+
+### Latency readout in ASIO mode
+The guitar to ear readout in the overlay header now works on an ASIO interface, not only on the Real Tone Cable. It shows your driver's reported input and output delay, plus the amp link's blocks while the Tone designer or an external amp sim plays (**in**, **out** and **total**). The game tones figure adds the game's own processing: timed from your picks when the game's amp is heard, otherwise estimated, and marked **guess** when it has nothing to go on. Treat it as a guide, not a calibrated measurement. General > Display > **Latency readout** shows a compact one on the game screen (it needs the Audio diagnostics HUD).
+
+## Changes
+- **Input page, one tab per player.** The Input page has a tab for Player 1, Player 2, and the mic while `RS_ASIO.ini` sends it through the bridge. Each tab shows what the input is (ASIO interface or Real Tone Cable), its level, that source's settings, then the processing. Picking each input's interface and channel moves here from the Output page, where an **Output pair** card remains for interfaces with more than one pair of outputs. The **Real Tone Cable for Player 2** switch moves here from the General page.
+- **Input processing for Player 1 only, for now.** Input gain, noise suppressor and compressor run on Player 1. Player 2's own processing is planned.
+- **"Not running this launch".** Input processing starts at game launch only when one of its switches is on. If you switch the first one on mid-session, the Processing card now says so: restart the game once to start it.
+- **The noise suppressor now also cleans the amp sim's input.** The Tone designer and external amp sims used to get the raw guitar signal, so a noisy interface reached a high-gain amp unfiltered. With the Input page's **Noise suppressor** on, the amp sim gets the same cleaned signal, on ASIO and on the Real Tone Cable alike. The game's own input is not changed.
+- **Drop Pedal is first in the overlay's sidebar,** above Note by Note. The overlay still opens on Note by Note.
+- **The hum filter is removed.** It thinned the tone and left a faint echo after each pick, worst on palm mutes and light notes on the high E, and removed little real hum. The noise suppressor already silences hum between notes. If you had it on, it now stays off, and its controls are gone from the overlay and the settings app.
+
+## Fixes
+- **Real Tone Cable routing works with `ExclusiveMode=0` in `Rocksmith.ini`.** The game could fail to open its output ("No audio output device"). The bridge now owns the real device in Cable mode, so that setting no longer matters there.
+- **Tone designer: Reload retries a plugin that failed to load in the background.** Reload used to be greyed out for such a plugin; it now loads it again.
+- **Tone designer: a stuck plugin no longer leaves Rocksmith running in Steam.** If a plugin hung while closing, the Tone designer's program stayed open after the game, and Steam kept showing Rocksmith as running. It now closes itself with the game. In the overlay, **Restart Tone designer** replaces **Force close**. It also appears when the Tone designer is running but not connected to the game, or is stuck loading, and it loads your last saved chain again.
+- **Note by Note: the highway stays coloured when a Riff Repeater loop restarts.** After the loop wrapped, every note stayed grey until you played the first one.
+- **No echo of other apps on an ASIO output.** An ASIO interface keeps playing Windows' sound alongside the game, so **Hear other apps here** mixing it in as well doubled it as an echo. The mix and its switch now apply to Exclusive mode only.
+- **Real Tone Cable: the game's streams always open with low-latency timing.** The game could switch them to a slower polling mode when the device's default latency was above 21 ms. The Audit tab now asks for `Win32UltraLowLatencyMode=1` in Cable mode too. If the game's output fails to open, the overlay says so, where it used to keep showing **Switching**.
+- **Real Tone Cable: safe when Windows loads the game at a different address.** With Mandatory ASLR switched on in Windows' exploit protection, the bridge wrote its cable patch to the wrong place in the game, which could crash it. It now leaves the game's cable input as it is on such a system.
+- **No crash when an output device drops out with the Output page open.** The page refreshes its device list every few seconds, and doing that while a USB interface was disconnecting could crash the game inside Windows' audio code. The list now waits until the devices have settled.
+- **Game tones are fast on the main menu.** In menus the game's sound kept a safety reserve of about 50 ms until you started playing, and dropping it took up to a second, so your first notes through the game's amp came late. The reserve now only applies while the Tone designer or an amp sim plays the guitar.
+- **An ASIO output comes back after you switch windows.** Each time the game rebuilds its output (switching to another window does it), the previous ASIO connection has to close first, and some interfaces take several seconds. The output used to give up after 4 seconds and stay on the Windows output until you picked the interface again. It now waits for the interface and switches back as soon as it is free, and picking it right after plugging it back in no longer bounces straight to the Windows output.
+- **The latency readout shows the path you hear.** With **Use an external app** switched off, the overlay header and the on-screen readout showed the game tones' figure while the Tone designer was playing.
+- **The game tones figure no longer reads too high.** While the Tone designer played, it was timed against the menu music and counted the menu reserve, so it could show far more than the game really adds. It is now only timed while the game's amp is heard, and shows nothing until it has been measured on your PC.
+
 # Rocksmith Audio Bridge 4.2 release notes
 
 Two big additions: the **Tone designer**, which plays your guitar through your own VST3 plugins (amp sims, pedals, NAM captures) inside Rocksmith, and **live audio routing**, which lets you pick any interface and channel for each player while the game runs. Real Tone Cable players get both, plus much lower latency. To update, run the installer over your existing install; your `RSMods.ini` settings and key bindings are kept.
@@ -36,7 +81,7 @@ Pointing `RS_ASIO.ini` at the Audio Bridge used to cost you RS_ASIO's choice of 
 - **Smaller game engine blocks:** the game's own amps now run at a small block size in Cable mode instead of 10 ms blocks. Pick it on the Output page's **Game engine** card: Automatic (follows your output), 64, 128, 256 or 512. **Apply now** switches without a restart; otherwise it applies at the next game start.
 - **Exclusive mode for lower latency:** turn on **Exclusive mode** on the Output page and the game plays straight to your Windows device at its smallest buffer, skipping the Windows mixer, which is most of the output delay in Cable mode. It is off by default: not every device supports it (one that refuses stays shared and the switch turns itself off), and on a few it adds latency, so compare the buffer the page shows.
 - **Play through an ASIO interface:** in Cable mode the Output page can also play the game through an ASIO interface's own driver while the guitar stays on the cable.
-- **Other apps still play:** with Exclusive mode or an ASIO output, other programs cannot open that device while the game runs, so **Hear other apps here** (on by default) mixes YouTube, Discord and the rest into it for you.
+- **Other apps still play:** with Exclusive mode, other programs cannot open that device while the game runs, so **Hear other apps here** (on by default) mixes YouTube, Discord and the rest into it for you. An ASIO output needs no mix: the interface keeps playing Windows' sound alongside the game.
 - **Direct USB read:** the bridge reads the cable straight over USB every millisecond instead of in Windows' 10 ms packets, so your guitar reaches the Tone designer about 10 ms sooner. It uses UsbDk (Apache 2.0, by Red Hat and Daynix), which the bridge driver install adds to Windows. **Restart your PC after installing:** UsbDk only starts after a restart, and the installer asks you to. Until then the cable works through Windows as before, with its usual delay. It is tried first; when UsbDk is missing or does not see the cable, the bridge uses the Windows cable input as before. Outside the game the cable keeps its normal Windows driver. Uninstall asks whether to remove UsbDk too (Yes by default when the installer put it there). If UsbDk cannot be installed, the install still finishes with a warning, and only the direct USB read is unavailable.
 - **Guitar to ear readout:** the overlay header estimates the delay from the cable to your ears: for the Tone designer from its audio timing, and for the game's own tones from your picks (the rougher of the two). Treat both as a guide, not a calibrated measurement. General > Display > **Latency readout** shows a compact one on the game screen (it needs the Audio diagnostics HUD).
 - **Device volume** on the Output page, and a warning when Windows has the device muted or at 0.

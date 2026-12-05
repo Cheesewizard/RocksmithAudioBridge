@@ -663,10 +663,10 @@ namespace Audio
 
 	uint32_t DelayLinePitchShifter::GetLatencyFrames() const
 	{
-		if (ratio.load(std::memory_order_relaxed) == 1.0f) return 0;
-
-		// The tap trails by up to one detected period, so real latency varies with the
-		// note, like a hardware drop pedal. Report a mid-range fixed figure.
-		return 480;
+		// Constant, as the mod framework requires on an open stream: it bypasses a processor whose figure
+		// changes. Unshifted audio passes with no delay. Shifted audio trails by up to one detected period,
+		// varying with the note like a hardware drop pedal, and is left out of the figure on purpose: counting
+		// it would mean delaying unshifted audio by the same amount, ~10 ms on every note.
+		return 0;
 	}
 }
