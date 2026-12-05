@@ -45,6 +45,9 @@ namespace Audio::SharedOutput
 		static std::wstring DriverName(const std::wstring& endpointId);
 		static std::wstring EndpointOf(const std::wstring& driverName);
 		static bool IsInstalled(const std::wstring& driverName);
+		// An ASIO output is open in this process (one at a time): usually a backend the game's output rebuild replaced,
+		// still closing its driver. OutputBackend::Open waits for it rather than falling back to the Windows default.
+		static bool AnyOpen() { return s_active.load(std::memory_order_acquire) != nullptr; }
 
 		~AsioOutputDevice();
 

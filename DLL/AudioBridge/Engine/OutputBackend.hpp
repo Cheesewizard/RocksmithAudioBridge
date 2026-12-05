@@ -134,6 +134,9 @@ namespace Audio::SharedOutput
 			status.activeEndpoint.clear();
 			status.outputMode = 0;
 			status.outputBufferFrames = 0;
+			// The player's pick gets the same hand-over as a rebuilt client: a driver just replugged can answer "No
+			// hardware was found" for a moment, and falling back at once bounced the pick straight to the Windows output.
+			handOverUntil = GetTickCount64() + kHandOverMs;
 			++status.generation;
 			status.state = BackendState::Opening;
 			status.error = E_PENDING;
@@ -351,7 +354,9 @@ namespace Audio::SharedOutput
 			}
 			if (report) LOG_ERROR("(AUDIO ROUTING) Physical output recovery, HRESULT " << std::hex << error << std::dec << std::endl);
 			MarkDeviceActivity();
-			nextRetry = GetTickCount64() + 1000;
+			// Waiting for our own previous ASIO output to close (Open): try every 100 ms, so the pick opens as soon as it
+			// lets go instead of up to a second later. Anything else: once a second.
+			nextRetry = GetTickCount64() + (asioWaitSince ? 100 : 1000);
 			Close();
 		}
 
@@ -359,12 +364,27 @@ namespace Audio::SharedOutput
 		{
 			usedDefaultFallback = false;
 			HRESULT result = OpenAttempt(endpoint, desired);
-			if (SUCCEEDED(result)) fallbackReported = false;
+			if (SUCCEEDED(result)) { fallbackReported = false; asioWaitSince = 0; }
 			if (SUCCEEDED(result) || endpoint.empty() || !allowDefaultFallback) return result;
 			// A rebuilt client's output can still be held by the backend it replaces (an ASIO driver opens once per
 			// process, an exclusive device once per system). Falling back here adopted the Windows default for good, so
 			// an alt-tab undid the player's Switch output pick: keep retrying the pick (every second) for a short while.
-			if (GetTickCount64() < handOverUntil) return result;
+			const ULONGLONG now = GetTickCount64();
+			// An ASIO pick blocked by our own previous ASIO output, still closing: some drivers take many seconds to let
+			// go (an M-Track took 2 to 17 s after each focus change, so the 4 s hand-over ran out and the player was left
+			// on the Windows output). Wait for it, up to kAsioReleaseWaitMs, and keep the hand-over open a little past
+			// its release: right after, a driver can still answer "No hardware was found" for a moment.
+			if (AsioOutputDevice::IsAsioEndpoint(endpoint) && AsioOutputDevice::AnyOpen())
+			{
+				if (!asioWaitSince) asioWaitSince = now;
+				if (now - asioWaitSince < kAsioReleaseWaitMs)
+				{
+					handOverUntil = (std::max)(handOverUntil.load(), now + kHandOverMs);
+					return result;
+				}
+			}
+			if (now < handOverUntil) return result;
+			asioWaitSince = 0;
 
 			// Retried every second while no output is available; report it once until an output opens again.
 			if (!fallbackReported)
@@ -1048,6 +1068,9 @@ namespace Audio::SharedOutput
 		bool started = false;
 		bool fallbackReported = false;
 		static constexpr ULONGLONG kHandOverMs = 4000;
-		ULONGLONG handOverUntil = 0;   // Launch: no default fallback before this (a rebuilt client's hand-over)
+		static constexpr ULONGLONG kAsioReleaseWaitMs = 30000;   // longest wait for our own previous ASIO output to close
+		// No default fallback before this: a rebuilt client's hand-over (Launch), or the player's own pick (Request).
+		std::atomic<ULONGLONG> handOverUntil{ 0 };
+		ULONGLONG asioWaitSince = 0;   // backend thread: since when an ASIO pick has waited for the previous one (Open)
 	};
 }
