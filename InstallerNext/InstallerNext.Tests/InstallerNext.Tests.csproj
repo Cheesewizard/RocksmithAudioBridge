@@ -3,7 +3,7 @@
   <!-- Runs the install and uninstall plans against temp folders standing in for the game folder (never the real one),
        with processes, registry and shortcuts recorded instead of done. -->
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <LangVersion>12.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

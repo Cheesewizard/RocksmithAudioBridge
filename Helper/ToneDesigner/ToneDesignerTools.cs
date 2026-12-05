@@ -1,6 +1,6 @@
 using Microsoft.Win32;
 using Newtonsoft.Json;
-using Rocksmith2014PsarcLib.Psarc;
+using Rocksmith2014.PSARC;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -140,19 +140,20 @@ namespace RocksmithAudioBridge.Helper
 				var entry = new CachedFile { Size = info.Length, Time = info.LastWriteTimeUtc.Ticks };
 				try
 				{
-					using (var psarc = new PsarcFile(file))
+					using (var psarc = PSARC.OpenFile(file))
 					{
 						// The arrangement manifests (manifests/.../*.json), read as plain JSON: the library's typed reader
 						// gives up on a whole file when one field is null (rs1compatibilitydlc_p.psarc has those).
 						var byKey = new Dictionary<string, Song>(StringComparer.OrdinalIgnoreCase);
-						foreach (var toc in psarc.TOC.Entries)
+						foreach (var entryName in psarc.Manifest)
 						{
-							if (toc.Path == null || !toc.Path.StartsWith("manifests/", StringComparison.OrdinalIgnoreCase)
-								|| !toc.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+							if (entryName == null || !entryName.StartsWith("manifests/", StringComparison.OrdinalIgnoreCase)
+								|| !entryName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
 							Newtonsoft.Json.Linq.JObject manifest;
+							using (var entryStream = psarc.GetEntryStream(entryName).GetAwaiter().GetResult())
 							using (var raw = new MemoryStream())
 							{
-								psarc.InflateEntry(toc, raw);
+								entryStream.CopyTo(raw);
 								manifest = Newtonsoft.Json.Linq.JObject.Parse(Encoding.UTF8.GetString(raw.ToArray()));
 							}
 							if (!(manifest["Entries"] is Newtonsoft.Json.Linq.JObject entries)) continue;

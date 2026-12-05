@@ -45,13 +45,13 @@ namespace RSModsPlus.MachineLearning
 						if (view.ReadUInt32(4) != sequence) continue;
 						if (version != 1 || processId != gameProcessId) return new MlServiceConnection("ML controls do not match this game. Install the matching build.");
 						var now = GetTickCount64();
-						if (tick == 0 || now < tick || now - tick > 2000) return new MlServiceConnection("Game connection lost — status updates have stopped.");
+						if (tick == 0 || now < tick || now - tick > 2000) return new MlServiceConnection("Game connection lost: status updates have stopped.");
 						switch (state)
 						{
 							case 1: return new MlServiceConnection("Starting ML service…");
 							case 3: return ReadResults(channelSuffix);
 							case 4: return new MlServiceConnection("ML service stopped (exit code " + error + ").", true);
-							case 5: return new MlServiceConnection(error == 2 ? "ML files missing — install the complete matching package." : "ML service could not start (Windows error " + error + ").", true);
+							case 5: return new MlServiceConnection(error == 2 ? "ML files missing: install the complete matching package." : "ML service could not start (Windows error " + error + ").", true);
 							case 6: return new MlServiceConnection("Restarting ML service…");
 							default: return new MlServiceConnection("Unknown ML status. Install the matching build.");
 						}
@@ -61,7 +61,7 @@ namespace RSModsPlus.MachineLearning
 			}
 			catch (FileNotFoundException)
 			{
-				return new MlServiceConnection("ML controls unavailable — the game may be starting or needs the updated build.");
+				return new MlServiceConnection("ML controls unavailable: the game may be starting or needs the updated build.");
 			}
 		}
 
@@ -75,7 +75,7 @@ namespace RSModsPlus.MachineLearning
 				using (var audio = audioMapping.CreateViewAccessor(0, 64, MemoryMappedFileAccess.Read))
 				{
 					if (result.ReadUInt32(0) != 0x46535352 || result.ReadUInt32(4) != 2 || audio.ReadUInt32(0) != 0x4C4D5352 || audio.ReadUInt32(4) != 2)
-						return new MlServiceConnection("ML data version mismatch — install the matching package.", true);
+						return new MlServiceConnection("ML data version mismatch: install the matching package.", true);
 					for (var attempt = 0; attempt < 4; attempt++)
 					{
 						var sequence = result.ReadUInt32(8);
@@ -90,15 +90,15 @@ namespace RSModsPlus.MachineLearning
 						var currentSample = audio.ReadUInt64(16);
 						var now = GetTickCount64();
 						if (tick != 0 && now >= tick && now - tick <= 500 && rate != 0 && rate == currentRate && currentSample >= sample && currentSample - sample <= rate / 2)
-							return new MlServiceConnection("Connected — receiving fresh ML results.", true, true);
-						return new MlServiceConnection("ML service running — waiting for fresh audio/results.", true);
+							return new MlServiceConnection("Connected: receiving fresh ML results.", true, true);
+						return new MlServiceConnection("ML service running: waiting for fresh audio/results.", true);
 					}
-					return new MlServiceConnection("ML service running — waiting for a consistent result.", true);
+					return new MlServiceConnection("ML service running: waiting for a consistent result.", true);
 				}
 			}
 			catch (FileNotFoundException)
 			{
-				return new MlServiceConnection("ML service running — initializing or waiting for game audio.", true);
+				return new MlServiceConnection("ML service running: initializing or waiting for game audio.", true);
 			}
 		}
 
@@ -106,7 +106,8 @@ namespace RSModsPlus.MachineLearning
 		{
 			var connection = Read(gameProcessId);
 			if (!connection.CanRestart) throw new InvalidOperationException(connection.Message);
-			using (var restart = EventWaitHandle.OpenExisting("Local\\RSModsPlus.MlRestart.v1." + gameProcessId, System.Security.AccessControl.EventWaitHandleRights.Modify))
+			// .NET has no rights overload here; it opens with Synchronize | Modify, which is what Set needs.
+			using (var restart = EventWaitHandle.OpenExisting("Local\\RSModsPlus.MlRestart.v1." + gameProcessId))
 			{
 				if (!restart.Set()) throw new IOException("The game did not accept the ML restart request.");
 			}

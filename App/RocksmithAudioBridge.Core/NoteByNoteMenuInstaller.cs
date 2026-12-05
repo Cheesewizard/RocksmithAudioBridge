@@ -1,6 +1,6 @@
 // Ported from GUI/Features/NoteByNote/NoteByNoteMenuInstaller.cs (4.x WinForms GUI); behaviour, registry, ini and log names unchanged.
 using Newtonsoft.Json.Linq;
-using RocksmithToolkitLib.DLCPackage;
+using RSMods.Util;
 using SevenZip;
 using System;
 using System.Diagnostics;
@@ -38,7 +38,7 @@ namespace RocksmithAudioBridge.Core
 			Directory.CreateDirectory(workDirectory);
 			try
 			{
-				Packer.Unpack(cachePath, workDirectory);
+				PsarcPacker.Unpack(cachePath, workDirectory);
 				var cacheArchivePath = Path.Combine(workDirectory, CACHE_DIRECTORY_NAME, CACHE_ARCHIVE_NAME);
 				if (!File.Exists(cacheArchivePath)) throw new InvalidDataException("The unpacked cache does not contain cache7.7z.");
 				if (!ZipUtilities.ExtractSingleFile(workDirectory, cacheArchivePath, MANIFEST_INTERNAL_PATH))
@@ -128,7 +128,7 @@ namespace RocksmithAudioBridge.Core
 
 			try
 			{
-				Packer.Unpack(cachePath, installDirectory);
+				PsarcPacker.Unpack(cachePath, installDirectory);
 				var unpackedCacheDirectory = Path.Combine(installDirectory, CACHE_DIRECTORY_NAME);
 				var cacheArchivePath = Path.Combine(unpackedCacheDirectory, CACHE_ARCHIVE_NAME);
 				if (!File.Exists(cacheArchivePath))
@@ -163,7 +163,7 @@ namespace RocksmithAudioBridge.Core
 				}
 
 				var pendingCachePath = Path.Combine(installDirectory, "cache.note-by-note.pending.psarc");
-				Packer.Pack(unpackedCacheDirectory, pendingCachePath);
+				PsarcPacker.Pack(unpackedCacheDirectory, pendingCachePath);
 				if (!File.Exists(pendingCachePath) || new FileInfo(pendingCachePath).Length < 1024 * 1024)
 				{
 					throw new InvalidDataException("The rebuilt Rocksmith cache is missing or incomplete.");
@@ -197,7 +197,7 @@ namespace RocksmithAudioBridge.Core
 			Directory.CreateDirectory(workDirectory);
 			try
 			{
-				Packer.Unpack(cachePath, workDirectory);
+				PsarcPacker.Unpack(cachePath, workDirectory);
 				// The unpack folder is named after the archive file, so a backup such as
 				// cache.pre-note-by-note-menu.psarc lands somewhere other than CACHE_DIRECTORY_NAME.
 				var archives = Directory.GetFiles(workDirectory, CACHE_ARCHIVE_NAME, SearchOption.AllDirectories);

@@ -10,6 +10,7 @@
 
 #include "Settings.hpp"
 #include "SettingEdits.hpp"
+#include "Framework/KeyNames.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -81,10 +82,9 @@ namespace AudioBridge::DropPedal
 		// A key binding's name as the keyboard prints it ("VK_OEM_COMMA" -> ","), or `fallback`.
 		std::string KeyName(const char* key, const char* fallback)
 		{
-			const auto found = Settings::keyMap.find(Settings::ReturnSettingValue(key));
-			if (found != Settings::keyMap.end())
+			if (const unsigned int vk = Framework::VirtualKeyFromName(Settings::ReturnSettingValue(key)))
 			{
-				const UINT scan = MapVirtualKeyW(found->second, MAPVK_VK_TO_VSC);
+				const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
 				wchar_t name[64]{};
 				if (scan && GetKeyNameTextW(static_cast<LONG>(scan << 16), name, 64) > 0) return Text::Utf8(name);
 			}
@@ -301,7 +301,7 @@ namespace AudioBridge::DropPedal
 	void RegisterPage(PedalControls& controls)
 	{
 		pedal = &controls;
-		Shell::RegisterPage({ "drop-pedal", "Practice", Glyph::Pedal, "Drop Pedal", 20, Draw,
+		Shell::RegisterPage({ "drop-pedal", "Practice", Glyph::Pedal, "Drop Pedal", 10, Draw,
 			[] { return DropPedalState::IsConfiguredEnabled(); } });
 	}
 }

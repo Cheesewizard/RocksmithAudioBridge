@@ -9,11 +9,11 @@
     Upstream RSMods' Installer.Core (External/RSMods/Installer.Core) is compiled in as linked source, the same way
     App/RocksmithAudioBridge.Core links upstream's GUI.Core files: a ProjectReference would build inside the submodule
     (obj/ and bin/ under External/RSMods), and the submodule is pinned and committed separately. The files are used
-    byte-identical; an upstream change arrives with the submodule bump. Installer.Core needs only the BCL and
-    Microsoft.Win32.Registry, so nothing else comes with it.
+    byte-identical; an upstream change arrives with the submodule bump. Installer.Core needs only the BCL (the registry
+    API is part of .NET 10 on Windows), so nothing else comes with it.
   -->
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <LangVersion>12.0</LangVersion>
     <!-- Off project-wide because the linked upstream files predate nullable reference types; ours opt in. -->
     <Nullable>disable</Nullable>
@@ -28,7 +28,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
   </ItemGroup>
 
   <!-- Upstream Installer.Core, as source. -->

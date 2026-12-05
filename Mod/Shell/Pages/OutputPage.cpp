@@ -15,6 +15,7 @@
 
 #include "Log.hpp"
 #include "Settings.hpp"
+#include "../../Core/AudioBridgeIni.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -638,7 +639,6 @@ namespace AudioBridge::Pages
 			// single value only made the setting look broken.
 			if (!fundamental || maximum <= minimum) return;
 
-			const std::filesystem::path ini = GameFolder() / L"RSMods.ini";
 			const std::wstring section = L"Audio Bridge Output Buffer " + endpoint;
 			// Read once a second (the page draws every frame), and again right after this page changes it below.
 			static std::wstring modeFor;
@@ -647,9 +647,8 @@ namespace AudioBridge::Pages
 			const ULONGLONG modeNow = GetTickCount64();
 			if (modeFor != section || modeReadAt == 0 || modeNow - modeReadAt >= 1000)
 			{
-				wchar_t mode[32]{};
-				GetPrivateProfileStringW(section.c_str(), L"Mode", L"Automatic", mode, 32, ini.c_str());
-				modeAutomatic = _wcsicmp(mode, L"Custom") != 0;
+				const std::wstring mode = AudioBridge::Ini::Read(section, L"Mode", L"Automatic");
+				modeAutomatic = _wcsicmp(mode.c_str(), L"Custom") != 0;
 				modeFor = section;
 				modeReadAt = modeNow;
 			}
@@ -679,8 +678,9 @@ namespace AudioBridge::Pages
 				const Audio::ControlResponse result = BridgeControl(6, value.c_str());
 				if (SUCCEEDED(result.result))
 				{
-					WritePrivateProfileStringW(section.c_str(), L"PeriodFrames", automatic ? nullptr : std::to_wstring(snapped).c_str(), ini.c_str());
-					WritePrivateProfileStringW(section.c_str(), L"Mode", automatic ? L"Automatic" : L"Custom", ini.c_str());
+					// Automatic saves an empty PeriodFrames, which the engine reads as none (ReadSavedPeriod).
+					AudioBridge::Ini::Save(section, L"PeriodFrames", automatic ? L"" : std::to_wstring(snapped), "Device buffer size");
+					AudioBridge::Ini::Save(section, L"Mode", automatic ? L"Automatic" : L"Custom", "Device buffer mode");
 					modeAutomatic = automatic;
 					modeFor = section;
 					modeReadAt = GetTickCount64();

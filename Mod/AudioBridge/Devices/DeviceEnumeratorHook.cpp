@@ -578,6 +578,8 @@ namespace Audio::PersistentInput
 		const auto* header = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
 		if (header->Signature != IMAGE_NT_SIGNATURE) return false;
 		BYTE* sites[2]{};
+		// RS_ASIO's call sites as found by the scan: what the patch expects to replace there.
+		BYTE asioScanned[2][6]{};
 		MODULEINFO asio{};
 		const bool interceptRsAsio = source == EnumeratorSource::RsAsio;
 		if (interceptRsAsio && !GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(L"RS_ASIO.dll"), &asio, sizeof(asio))) return false;
@@ -609,6 +611,7 @@ namespace Audio::PersistentInput
 					if (!target) continue;
 					if (asioSites == 2 || (asioCreate && asioCreate != target)) return false;
 					asioCreate = target;
+					std::memcpy(asioScanned[asioSites], candidate, 6);
 					sites[asioSites++] = candidate;
 					continue;
 				}
@@ -627,40 +630,31 @@ namespace Audio::PersistentInput
 		configuredOutputReplacement = replaceOutput;
 		configuredTap = tapMode;
 		originalCreateObject = interceptRsAsio ? asioCreate : CoCreateInstance;
-		// The Learn & Play wrapper refuses VirtualProtect on game code; fall back to the direct syscall that
-		// MemUtil::PatchAdr uses. September keeps plain VirtualProtect, which succeeds there.
-		const bool learnAndPlay = AudioBridge::GameVersion::IsLearnAndPlay();
-		auto protect = [learnAndPlay](BYTE* address, DWORD newProtection, DWORD* oldProtection)
-		{
-			// Learn & Play skips the refused (and slow) VirtualProtect attempt.
-			if (!learnAndPlay && VirtualProtect(address, 6, newProtection, oldProtection)) return true;
-			ULONG previous = 0;
-			if (!NT_SUCCESS(MemUtil::HookedVirtualProtect(address, 6, newProtection, previous))) return false;
-			*oldProtection = previous;
-			return true;
-		};
-		DWORD protection[2]{};
+		// Both call sites change in one MemUtil::PreparedPatchSet, upstream's one code writer: it writes only if each site
+		// still holds the bytes it matched (the build's pattern, or RS_ASIO's call as scanned), picks the protection call
+		// that works on this exe (the Learn & Play wrapper refuses VirtualProtect on game code), and installs both or
+		// rolls back.
+		BYTE replacement[2][6]{};
+		MemUtil::PreparedPatchRequest requests[2]{};
 		for (UINT index = 0; index < 2; ++index)
 		{
-			if (!protect(sites[index], PAGE_EXECUTE_READWRITE, &protection[index]))
-			{
-				for (UINT previous = 0; previous < index; ++previous)
-				{
-					DWORD ignored = 0; protect(sites[previous], protection[previous], &ignored);
-				}
-				return false;
-			}
-		}
-		for (UINT index = 0; index < 2; ++index)
-		{
+			const BYTE* expected = interceptRsAsio ? asioScanned[index] : patterns[index];
 			const int32_t displacement = static_cast<int32_t>(reinterpret_cast<BYTE*>(&CreateGameObject) - (sites[index] + 5));
-			sites[index][0] = 0xe8;
-			std::memcpy(sites[index] + 1, &displacement, 4);
-			sites[index][5] = 0x90;
-			FlushInstructionCache(GetCurrentProcess(), sites[index], 6);
-			DWORD ignored = 0;
-			if (!protect(sites[index], protection[index], &ignored))
-				LOG_ERROR("(PERSISTENT INPUT) Could not restore call-site protection" << std::endl);
+			replacement[index][0] = 0xe8;
+			std::memcpy(replacement[index] + 1, &displacement, 4);
+			replacement[index][5] = 0x90;
+			requests[index].address = sites[index];
+			requests[index].kind = MemUtil::PreparedPatchKind::Bytes;
+			requests[index].expectedBytes = std::span<const unsigned char>(expected, 6);
+			requests[index].replacementBytes = std::span<const unsigned char>(replacement[index], 6);
+			requests[index].length = 6;
+		}
+		MemUtil::PreparedPatchSet patch;
+		if (!patch.Prepare(std::span<const MemUtil::PreparedPatchRequest>(requests, 2))
+			|| patch.Commit() != MemUtil::PatchResult::Installed)
+		{
+			patch.Report("Audio routing CoCreateInstance call sites");
+			return false;
 		}
 		LOG_INFO("(AUDIO ROUTING) " << (tapMode ? "Passive output tap installed (render device wrapped, playback unchanged)"
 			: replaceOutput ? "Permanent bridge output installed" : "Permanent input wrapper installed")

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iomanip>
+#include <span>
 #include <sstream>
 
 namespace AudioBridge::Hooking
@@ -15,13 +16,20 @@ namespace AudioBridge::Hooking
 		// Learn & Play: Detours' VirtualProtect on game code is refused by the exe's DRM wrapper, after ~5 s each.
 		// Ported from 4.x's MemUtil::DetourFunction fallback: the same trampoline Detours builds (whole instructions
 		// covering the 5-byte jump, copied by Detours' instruction copier so relative branches are re-aimed, then a jump
-		// back), with protection changed through upstream's direct-syscall MemUtil::HookedVirtualProtect.
+		// back). The jump goes in through a MemUtil::PreparedPatchSet, upstream's one code writer: it writes only if the
+		// site still holds the bytes copied into the trampoline, picks the protection call that works on this exe and
+		// flushes the instruction cache.
 		PBYTE DetourWithSyscallProtect(PBYTE target, PBYTE detour)
 		{
 			constexpr std::size_t JMP_SIZE = 5;
 			constexpr std::size_t TRAMPOLINE_SIZE = 64;
+			// The jump plus the longest x86 instruction it can cut into.
+			constexpr std::size_t MAX_STOLEN = JMP_SIZE + 15;
 			PBYTE trampoline = static_cast<PBYTE>(VirtualAlloc(nullptr, TRAMPOLINE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
 			if (trampoline == nullptr) return nullptr;
+
+			BYTE original[MAX_STOLEN];
+			std::memcpy(original, target, sizeof(original));
 
 			PBYTE source = target;
 			PBYTE copy = trampoline;
@@ -46,7 +54,7 @@ namespace AudioBridge::Hooking
 			}
 
 			const std::size_t stolen = static_cast<std::size_t>(source - target);
-			if (copy + JMP_SIZE > trampoline + TRAMPOLINE_SIZE)
+			if (stolen > MAX_STOLEN || copy + JMP_SIZE > trampoline + TRAMPOLINE_SIZE)
 			{
 				VirtualFree(trampoline, 0, MEM_RELEASE);
 				return nullptr;
@@ -55,18 +63,30 @@ namespace AudioBridge::Hooking
 			*reinterpret_cast<std::int32_t*>(copy + 1) = static_cast<std::int32_t>(source - (copy + JMP_SIZE));
 			FlushInstructionCache(GetCurrentProcess(), trampoline, TRAMPOLINE_SIZE);
 
-			ULONG oldProtection = 0;
-			ULONG unused = 0;
-			if (!NT_SUCCESS(MemUtil::HookedVirtualProtect(target, stolen, PAGE_EXECUTE_READWRITE, oldProtection)))
+			// The jump, then the same int3 padding Detours leaves over the rest of the stolen bytes.
+			BYTE patch[MAX_STOLEN];
+			patch[0] = 0xE9;
+			*reinterpret_cast<std::int32_t*>(patch + 1) = static_cast<std::int32_t>(detour - (target + JMP_SIZE));
+			for (std::size_t i = JMP_SIZE; i < stolen; i++)
+				patch[i] = 0xCC;
+
+			MemUtil::PreparedPatchRequest request{};
+			request.address = target;
+			request.kind = MemUtil::PreparedPatchKind::Bytes;
+			request.expectedBytes = std::span<const unsigned char>(original, stolen);
+			request.replacementBytes = std::span<const unsigned char>(patch, stolen);
+			request.length = stolen;
+			MemUtil::PreparedPatchSet transaction;
+			const MemUtil::PatchResult written = transaction.Prepare(std::span<const MemUtil::PreparedPatchRequest>(&request, 1))
+				? transaction.Commit()
+				: MemUtil::PatchResult::Original;
+			if (written != MemUtil::PatchResult::Installed)
 			{
-				VirtualFree(trampoline, 0, MEM_RELEASE);
+				// Original: the site is untouched, so the trampoline can go. RollbackIncomplete leaves the site unresolved,
+				// so the trampoline stays allocated in case the jump into it did land.
+				if (written == MemUtil::PatchResult::Original) VirtualFree(trampoline, 0, MEM_RELEASE);
 				return nullptr;
 			}
-			target[0] = 0xE9;
-			*reinterpret_cast<std::int32_t*>(target + 1) = static_cast<std::int32_t>(detour - (target + JMP_SIZE));
-			for (std::size_t i = JMP_SIZE; i < stolen; i++) target[i] = 0xCC;   // same padding Detours leaves
-			FlushInstructionCache(GetCurrentProcess(), target, stolen);
-			MemUtil::HookedVirtualProtect(target, stolen, oldProtection, unused);
 			return trampoline;
 		}
 	}

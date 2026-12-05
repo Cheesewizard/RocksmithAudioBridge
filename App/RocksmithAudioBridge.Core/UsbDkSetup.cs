@@ -124,7 +124,7 @@ namespace RocksmithAudioBridge.Core
 			foreach (var sid in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
 				security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
 					InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-			// .NET 8 form of .NET Framework's Directory.CreateDirectory(path, security): created with the ACL in one step.
+			// .NET form of .NET Framework's Directory.CreateDirectory(path, security): created with the ACL in one step.
 			new DirectoryInfo(path).Create(security);
 			return path;
 		}

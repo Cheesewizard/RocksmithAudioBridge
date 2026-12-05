@@ -1,0 +1,469 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cheesewizard <cheesewizard.dev@outlook.com>
+Date: Wed, 28 Oct 2026 14:07:57 +0000
+Subject: [PATCH 5/5] Let a mod add a row of its own to Mod Settings
+
+A mod whose settings have a bespoke editor had no place in the F9 Mod
+Settings window to point to it; the only option was a player-facing
+standalone window, shown as one more window every time F9 opens.
+
+MenuRegistry::RegisterSettingsRow (ctx.Menu().RegisterSettingsRow)
+registers an entry flagged settingsRow with an optional SettingHeading.
+It shows while its mod is Active and is never drawn by the RS Mods
+window, the standalone windows or the overlays. SettingsMenu merges the
+rows into its list each frame, sorted with the schema's entries (by
+heading, no heading last as "Other", then by title): a row draws inside
+the entry with the same title and heading after its settings, or under
+a collapsing header of its own. The filter matches the row's title. The
+row's drawFn runs guarded like the menus' callbacks (Menu::RunModCallback),
+so a throw faults that mod and drops its row, not the menu.
+---
+ DLL/Framework/MenuRegistry.cpp            |   9 ++
+ DLL/Framework/MenuRegistry.hpp            |  11 +++
+ DLL/Framework/ModContext.hpp              |   7 ++
+ DLL/Framework/Tests/MenuRegistryTests.cpp |  54 +++++++++++
+ DLL/Framework/docs/menu-registry.md       |  22 +++++
+ DLL/Menu.cpp                              |  19 ++--
+ DLL/Menu.hpp                              |  10 ++
+ DLL/SettingsMenu.cpp                      | 107 ++++++++++++++++++----
+ 8 files changed, 217 insertions(+), 22 deletions(-)
+
+diff --git a/DLL/Framework/MenuRegistry.cpp b/DLL/Framework/MenuRegistry.cpp
+index 164a1cb7..39155256 100644
+--- a/DLL/Framework/MenuRegistry.cpp
++++ b/DLL/Framework/MenuRegistry.cpp
+@@ -34,6 +34,15 @@ namespace Framework {
+ 			true, true, true });
+ 	}
+ 
++	void MenuRegistry::RegisterSettingsRow(const IMod* owner, std::string id, std::string title,
++		std::optional<SettingHeading> heading, MenuDrawFn drawFn) {
++		MenuEntry entry{ owner, std::move(id), std::move(title), 0, Availability::Active, std::move(drawFn),
++			false, true, false };
++		entry.settingsRow = true;
++		entry.heading = heading;
++		Upsert(std::move(entry));
++	}
++
+ 	void MenuRegistry::RegisterFonts(const IMod* owner, FontLoadFn fn) {
+ 		std::lock_guard<std::mutex> lock(impl->mutex);
+ 
+diff --git a/DLL/Framework/MenuRegistry.hpp b/DLL/Framework/MenuRegistry.hpp
+index cc53a9db..96dbe350 100644
+--- a/DLL/Framework/MenuRegistry.hpp
++++ b/DLL/Framework/MenuRegistry.hpp
+@@ -2,11 +2,13 @@
+ 
+ #include <functional>
+ #include <memory>
++#include <optional>
+ #include <string>
+ #include <unordered_map>
+ #include <vector>
+ 
+ #include "CommandTypes.hpp"
++#include "SettingsSchema.hpp"
+ 
+ namespace Framework {
+ 	class IMod;
+@@ -29,6 +31,8 @@ namespace Framework {
+ 		bool standaloneWindow = false; // true = drawFn manages its own window; false = rendered as collapsible header in RS Mods window
+ 		bool playerFacing = false;     // Standalone windows only: shown in release builds too; everything else is a debug tool
+ 		bool overlay = false;          // Drawn every frame whether the menu is open or not; see RegisterOverlay
++		bool settingsRow = false;      // A row of the Mod Settings window, not drawn by the menu loops; see RegisterSettingsRow
++		std::optional<SettingHeading> heading = std::nullopt; // Settings rows only: the heading it goes under; none = "Other"
+ 	};
+ 
+ 	class MenuRegistry {
+@@ -48,6 +52,13 @@ namespace Framework {
+ 		// its own window (with ImGuiWindowFlags_NoInputs unless it wants the mouse) or uses a background draw list.
+ 		void RegisterOverlay(const IMod* owner, std::string id, int order, MenuDrawFn drawFn);
+ 
++		// A row of the mod's own in the Mod Settings window, shown while the mod is Active: drawFn draws its body
++		// (a button opening the mod's own UI, a status line) inside the row's collapsing header. Rows sort with the
++		// schema's entries, under `heading` (none = "Other") by title. If the mod left settings in the generic list
++		// under an entry with the same title and heading, drawFn draws inside that entry, after its settings.
++		void RegisterSettingsRow(const IMod* owner, std::string id, std::string title,
++			std::optional<SettingHeading> heading, MenuDrawFn drawFn);
++
+ 		// Fonts for the mod's ImGui drawing: `fn` calls ImGui::GetIO().Fonts->AddFont* and keeps the ImFont*s. Runs
+ 		// once, on the render thread before the next ImGui frame. The atlas lives as long as the game (a device reset
+ 		// only re-uploads its texture), so fonts never need adding again. One load per mod: calling again before it
+diff --git a/DLL/Framework/ModContext.hpp b/DLL/Framework/ModContext.hpp
+index 3cb16e1e..c0fc46ed 100644
+--- a/DLL/Framework/ModContext.hpp
++++ b/DLL/Framework/ModContext.hpp
+@@ -70,6 +70,13 @@ namespace Framework {
+ 			registry.RegisterOverlay(mod, std::move(id), order, std::move(drawFn));
+ 		}
+ 
++		// A row of the mod's own in the Mod Settings window, under `heading`, while the mod is Active
++		// (MenuRegistry::RegisterSettingsRow).
++		void RegisterSettingsRow(std::string id, std::string title, std::optional<SettingHeading> heading,
++			MenuDrawFn drawFn) const {
++			registry.RegisterSettingsRow(mod, std::move(id), std::move(title), heading, std::move(drawFn));
++		}
++
+ 		// Adds fonts to the ImGui atlas before the next frame, once for the game's lifetime (MenuRegistry::RegisterFonts).
+ 		void RegisterFonts(FontLoadFn fn) const {
+ 			registry.RegisterFonts(mod, std::move(fn));
+diff --git a/DLL/Framework/Tests/MenuRegistryTests.cpp b/DLL/Framework/Tests/MenuRegistryTests.cpp
+index 04bcfa94..79085cb7 100644
+--- a/DLL/Framework/Tests/MenuRegistryTests.cpp
++++ b/DLL/Framework/Tests/MenuRegistryTests.cpp
+@@ -1,5 +1,6 @@
+ #include "../MenuRegistry.hpp"
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <iostream>
+ #include <string>
+@@ -128,6 +129,59 @@ int main() {
+ 		Check("re-registering as a menu clears overlay", entries.size() == 1 && !entries[0].overlay);
+ 	}
+ 
++	// Settings rows: flagged, heading kept, Active-only, never a window or overlay, dropped with their mod.
++	{
++		MenuRegistry menus;
++		int drawn = 0;
++		menus.RegisterSettingsRow(Owner(1), "row", "Row One", Framework::SettingHeading::Audio, [&] { ++drawn; });
++		menus.RegisterSettingsRow(Owner(2), "row", "Row Two", std::nullopt, [] {});
++		menus.Register(Owner(1), "window", "Window", 0, [] {}, Availability::Active, true, true);
++		menus.RegisterOverlay(Owner(1), "hud", 0, [] {});
++
++		auto entries = menus.GetEntries();
++		const MenuEntry* one = nullptr;
++		const MenuEntry* two = nullptr;
++		int rows = 0;
++		for (const auto& e : entries) {
++			if (e.settingsRow) ++rows;
++			if (e.owner == Owner(1) && e.id == "row") one = &e;
++			if (e.owner == Owner(2) && e.id == "row") two = &e;
++		}
++		Check("settings rows are registered and flagged", rows == 2 && one && two && one->settingsRow && two->settingsRow);
++		Check("settings row keeps its title and heading",
++			one && one->title == "Row One" && one->heading == Framework::SettingHeading::Audio &&
++			two && !two->heading.has_value());
++		Check("settings row is neither a standalone window nor an overlay",
++			one && !one->standaloneWindow && !one->overlay && one->availability == Availability::Active);
++		Check("windows and overlays are not settings rows", std::ranges::all_of(entries, [](const MenuEntry& e) {
++			return !e.settingsRow || (!e.standaloneWindow && !e.overlay);
++		}) && std::ranges::count_if(entries, [](const MenuEntry& e) { return e.standaloneWindow && !e.settingsRow; }) == 2);
++		if (one) one->drawFn();
++		Check("settings row drawFn is kept", drawn == 1);
++
++		menus.PublishAvailability({
++			{ Owner(1), Availability::Active },
++			{ Owner(2), Availability::Initialized }
++		});
++		entries = menus.GetEntries();
++		Check("settings row shows only while its owner is Active",
++			std::ranges::count_if(entries, [](const MenuEntry& e) { return e.settingsRow; }) == 1 &&
++			std::ranges::any_of(entries, [](const MenuEntry& e) { return e.settingsRow && e.owner == Owner(1); }));
++
++		menus.Register(Owner(1), "row", "Menu", 0, [] {});
++		entries = menus.GetEntries();
++		Check("re-registering as a menu clears the settings row flag and heading",
++			std::ranges::none_of(entries, [](const MenuEntry& e) { return e.settingsRow; }) &&
++			std::ranges::all_of(entries, [](const MenuEntry& e) { return !e.heading.has_value(); }));
++
++		menus.RegisterSettingsRow(Owner(1), "row", "Row One", Framework::SettingHeading::Audio, [] {});
++		menus.RemoveMod(Owner(1));
++		menus.PublishAvailability({ { Owner(2), Availability::Active } });
++		entries = menus.GetEntries();
++		Check("RemoveMod drops the mod's settings row",
++			entries.size() == 1 && entries[0].owner == Owner(2) && entries[0].settingsRow);
++	}
++
+ 	// One font load per owner, in order; RemoveMod drops a pending one; a loaded owner never loads again.
+ 	{
+ 		MenuRegistry menus;
+diff --git a/DLL/Framework/docs/menu-registry.md b/DLL/Framework/docs/menu-registry.md
+index 5326ae01..68d2665e 100644
+--- a/DLL/Framework/docs/menu-registry.md
++++ b/DLL/Framework/docs/menu-registry.md
+@@ -62,6 +62,27 @@ c.Menu().RegisterOverlay("tuning", 0, [this] {
+   take the mouse; with the menu closed, the game still gets the mouse (`input-capture.md`).
+ - Runs on the render thread: read mod state through atomics or a snapshot, not `Settings`.
+ 
++### Settings rows
++
++A mod whose settings have their own editor (a bespoke window, an overlay of its own) can still have a place in
++the F9 Mod Settings window, for a button that opens it or a status line:
++
++```cpp
++c.Menu().RegisterSettingsRow("tuner", "Tuner", Framework::SettingHeading::Tuning, [this] {
++    ImGui::TextDisabled("Its settings are in the tuner window.");
++    if (ImGui::Button("Open tuner")) OpenWindow();
++});
++```
++
++- Shown while the mod is `Active`, inside the Mod Settings window only: the RS Mods window, the standalone
++  windows and the overlays never draw it.
++- Sorted with the schema's entries: under its heading (`std::nullopt` = "Other"), by title. If the mod
++  left settings in the generic list under an entry with the same title and heading, `drawFn` draws
++  inside that entry, after its settings; otherwise the row gets a collapsing header of its own.
++- The settings filter matches the row's title (and heading), not what `drawFn` draws.
++- `drawFn` runs on the render thread inside the ImGui frame, under the row's own ID scope. A throw faults
++  the mod like a menu drawer's, which drops the row.
++
+ ### Fonts
+ 
+ The atlas starts with the host's Roboto at 20 px. A mod that wants other sizes or faces adds them once:
+@@ -116,3 +137,4 @@ c.Menu().RegisterFonts([this] {
+ - Safe drawer execution.
+ - Owner availability gating (entries are filtered out when the owner mod is inactive).
+ - Owner-scoped removal on teardown.
++- Settings rows: flagged, heading kept, `Active`-only, never a window or overlay, dropped with their mod.
+diff --git a/DLL/Menu.cpp b/DLL/Menu.cpp
+index d3ffed23..2e75c5ca 100644
+--- a/DLL/Menu.cpp
++++ b/DLL/Menu.cpp
+@@ -65,13 +65,13 @@ namespace Menu {
+ 			}
+ 		}
+ 
+-		// Runs one ImGui callback inside the frame; see ReportThrow for what a throw does.
++		// Runs one ImGui callback inside the frame; see ReportThrow for what a throw does. False when it threw.
+ 		template <typename Fn>
+-		void RunGuarded(const Framework::IMod* owner, const std::string& id, const char* where, Fn&& fn) {
++		bool RunGuarded(const Framework::IMod* owner, const std::string& id, const char* where, Fn&& fn) {
+ 			const int windowDepth = ImGui::GetCurrentContext()->CurrentWindowStack.Size;
+ 			try {
+ 				fn();
+-				return;
++				return true;
+ 			}
+ 			catch (const std::exception& e) {
+ 				ReportThrow(owner, id, where, e.what());
+@@ -80,6 +80,7 @@ namespace Menu {
+ 				ReportThrow(owner, id, where, "threw an unknown exception");
+ 			}
+ 			RecoverImGuiStack(windowDepth);
++			return false;
+ 		}
+ 
+ 		// View over the registry's status snapshot, gated behind the opt-in toggle below. Its only
+@@ -275,6 +276,11 @@ namespace Menu {
+ 		ImGui::PopStyleVar(3);
+ 	}
+ 
++	bool RunModCallback(const Framework::IMod* owner, const std::string& id, const char* where,
++		const std::function<void()>& fn) {
++		return RunGuarded(owner, id, where, fn);
++	}
++
+ 	/// <summary>
+ 	/// Renders the ImGui frame, including the main mod menu.
+ 	/// </summary>
+@@ -310,7 +316,7 @@ namespace Menu {
+ 
+ 		Framework::Input().BeginOverlayFrame();
+ 		for (const auto& entry : entries) {
+-			if (!entry.overlay || !entry.drawFn) continue;
++			if (!entry.overlay || entry.settingsRow || !entry.drawFn) continue;
+ 
+ 			RunGuarded(entry.owner, entry.id, "overlay", entry.drawFn);
+ 		}
+@@ -319,10 +325,11 @@ namespace Menu {
+ 		if (Menu::menuEnabled) {
+ 
+ 			// The RS Mods window holds the debug tools and mod status, so release builds only get player-facing windows.
++			// Settings rows are drawn by the Mod Settings window (SettingsMenu.cpp), not here.
+ 			if (D3DHooks::debug) {
+ 				ImGui::Begin("RS Mods");
+ 				for (const auto& entry : entries) {
+-					if (entry.standaloneWindow || entry.overlay || !entry.drawFn) continue;
++					if (entry.standaloneWindow || entry.overlay || entry.settingsRow || !entry.drawFn) continue;
+ 
+ 					RunGuarded(entry.owner, entry.id, "menu", [&] {
+ 						if (ImGui::CollapsingHeader(entry.title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+@@ -339,7 +346,7 @@ namespace Menu {
+ 			}
+ 
+ 			for (const auto& entry : entries) {
+-				if (!entry.standaloneWindow || entry.overlay || !entry.drawFn) continue;
++				if (!entry.standaloneWindow || entry.overlay || entry.settingsRow || !entry.drawFn) continue;
+ 				if (!entry.playerFacing && !D3DHooks::debug) continue;
+ 
+ 				if (ImGui::Begin(entry.title.c_str()))
+diff --git a/DLL/Menu.hpp b/DLL/Menu.hpp
+index 94647e76..06df271f 100644
+--- a/DLL/Menu.hpp
++++ b/DLL/Menu.hpp
+@@ -2,8 +2,12 @@
+ 
+ #include <atomic>
+ #include <d3d9.h>
++#include <functional>
++#include <string>
+ #include <windows.h>
+ 
++namespace Framework { class IMod; }
++
+ namespace Menu
+ {
+ 	inline bool ImGuiInit = false;
+@@ -15,4 +19,10 @@ namespace Menu
+ 	// The settings menu is open, or an overlay window claimed input last frame (Framework::Input()): window messages
+ 	// go to ImGui and the game's mouse is held back.
+ 	bool InputWanted();
++
++	// Render thread, inside the ImGui frame: runs a mod's ImGui callback the way the menus do. A throw faults the mod
++	// (a host callback, owner nullptr, is only logged) and closes what it left open, which also pops every PushID of
++	// the current window. Returns false when it threw, so the caller skips its own pops.
++	bool RunModCallback(const Framework::IMod* owner, const std::string& id, const char* where,
++		const std::function<void()>& fn);
+ }
+diff --git a/DLL/SettingsMenu.cpp b/DLL/SettingsMenu.cpp
+index d3ca1f09..72394f9f 100644
+--- a/DLL/SettingsMenu.cpp
++++ b/DLL/SettingsMenu.cpp
+@@ -2,6 +2,7 @@
+ #include "SettingsMenu.hpp"
+ #include "Settings.hpp"
+ #include "SettingEdits.hpp"
++#include "Menu.hpp"
+ #include "Framework/Framework.hpp"
+ 
+ #include <algorithm>
+@@ -194,6 +195,33 @@ namespace SettingsMenu {
+ 			ImGui::PopID();
+ 		}
+ 
++		// One header of the list: a schema group, the mod rows that joined it, or a mod row with no group.
++		struct Item {
++			const Group* group;  // nullptr for a row with no group of the same title and heading
++			std::string title;
++			std::optional<Framework::SettingHeading> heading;
++			std::string headingName;
++			std::vector<const Framework::MenuEntry*> rows;
++		};
++
++		// The list's order: by heading, no heading last, then by title.
++		bool SortsBefore(const Item& a, const Item& b) {
++			if (a.heading != b.heading)
++				return a.heading && (!b.heading || *a.heading < *b.heading);
++			return LessNoCase(a.title, b.title);
++		}
++
++		// A mod's own row body. Guarded like the menus' mod callbacks: a throw faults that mod, which drops its row,
++		// and the recovery has already popped this ID scope.
++		void DrawRow(const Framework::MenuEntry& row) {
++			ImGui::PushID(row.owner);
++			ImGui::PushID(row.id.c_str());
++			if (Menu::RunModCallback(row.owner, row.id, "settings row", row.drawFn)) {
++				ImGui::PopID();
++				ImGui::PopID();
++			}
++		}
++
+ 		void Draw() {
+ 			ImGui::SetWindowSize(ImVec2(560, 640), ImGuiCond_FirstUseEver);
+ 
+@@ -210,34 +238,79 @@ namespace SettingsMenu {
+ 			const std::string_view filter = g_filter;
+ 			ImGui::Separator();
+ 
+-			const Group* lastShown = nullptr;
+-			for (const auto& group : g_groups) {
+-				const bool titleMatches = filter.empty() || ContainsNoCase(group.title, filter) || ContainsNoCase(group.headingName, filter);
++			// Mods' own rows (MenuRegistry::RegisterSettingsRow) join the schema's groups each frame: inside the
++			// group with the same title and heading, else as a header of their own, sorted the same way.
++			std::vector<Framework::MenuEntry> rows;
++			for (auto& entry : Framework::Menus().GetEntries()) {
++				if (entry.settingsRow && entry.drawFn)
++					rows.push_back(std::move(entry));
++			}
++
++			std::vector<Item> items;
++			items.reserve(g_groups.size() + rows.size());
++			for (const auto& group : g_groups)
++				items.push_back(Item{ &group, group.title, group.heading, group.headingName, {} });
++			for (const auto& row : rows) {
++				auto it = std::ranges::find_if(items, [&](const Item& item) {
++					return item.group && item.title == row.title && item.heading == row.heading;
++				});
++				if (it != items.end()) {
++					it->rows.push_back(&row);
++					continue;
++				}
++				items.push_back(Item{ nullptr, row.title, row.heading,
++					row.heading ? Framework::SettingHeadingName(*row.heading) : "Other", { &row } });
++			}
++			std::ranges::stable_sort(items, [](const Item& a, const Item& b) { return SortsBefore(a, b); });
++
++			const Item* lastShown = nullptr;
++			for (const auto& item : items) {
++				const bool titleMatches = filter.empty() || ContainsNoCase(item.title, filter) || ContainsNoCase(item.headingName, filter);
+ 
+ 				std::vector<const SettingDef*> shown;
+-				for (const auto& def : group.settings) {
+-					if (IsVisible(def) && (titleMatches || ContainsNoCase(def.label, filter)))
+-						shown.push_back(&def);
++				if (item.group) {
++					for (const auto& def : item.group->settings) {
++						if (IsVisible(def) && (titleMatches || ContainsNoCase(def.label, filter)))
++							shown.push_back(&def);
++					}
++				}
++				std::vector<const Framework::MenuEntry*> shownRows;
++				for (const auto* row : item.rows) {
++					if (titleMatches || ContainsNoCase(row->title, filter))
++						shownRows.push_back(row);
+ 				}
+-				if (shown.empty())
++				if (shown.empty() && shownRows.empty())
+ 					continue;
+ 
+-				if (!lastShown || lastShown->heading != group.heading) {
++				if (!lastShown || lastShown->heading != item.heading) {
+ 					if (lastShown)
+ 						ImGui::Spacing();
+-					ImGui::TextDisabled("%s", group.headingName.c_str());
++					ImGui::TextDisabled("%s", item.headingName.c_str());
+ 					ImGui::Separator();
+ 				}
+-				lastShown = &group;
++				lastShown = &item;
+ 
++				// A row's header gets its owner's ID scope: two mods may pick the same title.
++				if (!item.group) {
++					ImGui::PushID(item.rows.front()->owner);
++					ImGui::PushID(item.rows.front()->id.c_str());
++				}
+ 				if (!filter.empty())
+ 					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+-				if (ImGui::CollapsingHeader(group.title.c_str())) {
+-					ImGui::Indent();
+-					for (const auto* def : shown)
+-						DrawSetting(*def);
+-					ImGui::Unindent();
++				const bool open = ImGui::CollapsingHeader(item.title.c_str());
++				if (!item.group) {
++					ImGui::PopID();
++					ImGui::PopID();
+ 				}
++				if (!open)
++					continue;
++
++				ImGui::Indent();
++				for (const auto* def : shown)
++					DrawSetting(*def);
++				for (const auto* row : shownRows)
++					DrawRow(*row);
++				ImGui::Unindent();
+ 			}
+ 		}
+ 	}
+@@ -249,7 +322,9 @@ namespace SettingsMenu {
+ 			Group group{ entry.title, entry.heading, entry.heading ? Framework::SettingHeadingName(*entry.heading) : "Other", {} };
+ 			for (const auto& key : entry.keys) {
+ 				const auto& def = *schema.Find(key);
+-				if (!def.editor.empty() && def.type != SettingType::Bool) continue;  // Placeholder for that editor's button
++				// The value belongs to that editor. A mod gives its editor a button of its own with
++				// MenuRegistry::RegisterSettingsRow, which lands in this group when it has the same title and heading.
++				if (!def.editor.empty() && def.type != SettingType::Bool) continue;
+ 				group.settings.push_back(def);
+ 			}
+ 			if (!group.settings.empty())

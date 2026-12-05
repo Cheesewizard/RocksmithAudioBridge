@@ -1,0 +1,2 @@
+# Patch files apply byte for byte: never convert their line endings.
+External/patches/*.patch -text

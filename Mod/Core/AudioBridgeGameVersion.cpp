@@ -1,3 +1,5 @@
+// Not GameVersion.cpp: external mods build into the framework DLL's one object folder, where that name is taken by
+// upstream's Framework/GameVersion.cpp and the two objects would overwrite each other.
 #include "GameVersion.hpp"
 
 #include <Windows.h>

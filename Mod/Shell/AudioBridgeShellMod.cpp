@@ -7,6 +7,7 @@
 #include "ShellWindow.hpp"
 
 #include "Settings.hpp"
+#include "Framework/KeyNames.hpp"
 
 using Framework::Availability;
 using Framework::KeyEdge;
@@ -82,8 +83,7 @@ void AudioBridgeShellMod::OnSettingsChanged(ModContext& c) {
 void AudioBridgeShellMod::LoadKeyName(const ModContext& c) {
 	std::string name = c.Value(kOverlayKey);
 	// The key's VK code for the Tone designer's VST host (ShellState.hpp); 0 for a name upstream doesn't know.
-	const auto found = Settings::keyMap.find(name);
-	AudioBridge::Shell::SetOverlayKeyCode(found != Settings::keyMap.end() ? found->second : 0u);
+	AudioBridge::Shell::SetOverlayKeyCode(Framework::VirtualKeyFromName(name));
 	if (name.rfind("VK_", 0) == 0) name = name.substr(3);
 	std::lock_guard<std::mutex> lock(keyNameMutex);
 	keyName = name;

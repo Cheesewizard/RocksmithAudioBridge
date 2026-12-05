@@ -1,0 +1,322 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cheesewizard <cheesewizard.dev@outlook.com>
+Date: Tue, 27 Oct 2026 17:33:11 +0000
+Subject: [PATCH 2/5] Keep overlay typing away from the game's keyboard
+
+Rocksmith reads the keyboard through DirectInput too, so typing into an
+ImGui text field (a name, a search box) also drove the song list behind
+the overlay. While input is wanted (menu open or an overlay claimed it)
+and ImGui wants text input, the DirectInput hooks now blank the game's
+keyboard reads as well: GetDeviceState returns every key up and
+GetDeviceData drops buffered key events. Only text fields engage it, so
+gameplay keys keep working with a panel focused, and once the field
+ends the capture holds until every key is released, so the Enter or
+Escape that closed it never leaks its release into the game.
+---
+ DLL/DirectInputCapture.cpp                | 41 +++++++++++++-----
+ DLL/Framework/InputCapture.hpp            | 40 +++++++++++++++--
+ DLL/Framework/Tests/InputCaptureTests.cpp | 53 +++++++++++++++++++++++
+ DLL/Framework/docs/input-capture.md       | 12 ++++-
+ DLL/dllmain.cpp                           | 17 +++++++-
+ 5 files changed, 143 insertions(+), 20 deletions(-)
+
+diff --git a/DLL/DirectInputCapture.cpp b/DLL/DirectInputCapture.cpp
+index 93deb742..bcaddd21 100644
+--- a/DLL/DirectInputCapture.cpp
++++ b/DLL/DirectInputCapture.cpp
+@@ -34,25 +34,36 @@ namespace DirectInputCapture
+ 		std::atomic<bool> loggedBlock{ false };
+ 
+ 		// Cached per device object; the game keeps a handful for its whole life. GetCapabilities isn't
+-		// patched, so the vtable still holds the real one.
+-		bool IsMouse(IUnknown* self)
++		// patched, so the vtable still holds the real one. The shared vtable also serves joysticks.
++		BYTE DeviceType(IUnknown* self)
+ 		{
+-			thread_local struct { IUnknown* device; bool mouse; } cache[8] = {};
++			thread_local struct { IUnknown* device; BYTE type; } cache[8] = {};
+ 			thread_local unsigned next = 0;
+ 
+ 			for (const auto& entry : cache)
+ 			{
+ 				if (entry.device == self)
+-					return entry.mouse;
++					return entry.type;
+ 			}
+ 
+ 			const auto getCapabilities = reinterpret_cast<GetCapabilitiesFunction>(MemUtil::GetVTable(self)[GET_CAPABILITIES_SLOT]);
+ 			DIDEVCAPS caps{};
+ 			caps.dwSize = sizeof(caps);
+-			const bool mouse = SUCCEEDED(getCapabilities(self, &caps)) && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_MOUSE;
++			const BYTE type = SUCCEEDED(getCapabilities(self, &caps)) ? static_cast<BYTE>(GET_DIDEVICE_TYPE(caps.dwDevType)) : 0;
+ 
+-			cache[next++ % 8] = { self, mouse };
+-			return mouse;
++			cache[next++ % 8] = { self, type };
++			return type;
++		}
++
++		bool IsMouse(IUnknown* self) { return DeviceType(self) == DI8DEVTYPE_MOUSE; }
++		bool IsKeyboard(IUnknown* self) { return DeviceType(self) == DI8DEVTYPE_KEYBOARD; }
++
++		std::atomic<bool> loggedKeyboardBlock{ false };
++
++		void LogFirstKeyboardBlock()
++		{
++			if (!loggedKeyboardBlock.exchange(true, std::memory_order_relaxed))
++				LOG_INFO("[InputCapture] Blocking Rocksmith's DirectInput keyboard while an overlay text field is active." << std::endl);
+ 		}
+ 
+ 		void LogFirstBlock()
+@@ -70,10 +81,12 @@ namespace DirectInputCapture
+ 			const HRESULT result = original(self, size, data);
+ 
+ 			const auto& capture = Framework::Input();
+-			if (FAILED(result) || !capture.IsMouseCaptured())
++			if (FAILED(result) || !capture.IsAnyCaptured())
+ 				return result;
+ 
+-			if (capture.FilterDeviceState(IsMouse(self), size, data))
++			if (capture.IsKeyboardCaptured() && capture.FilterKeyboardState(IsKeyboard(self), size, data))
++				LogFirstKeyboardBlock();
++			else if (capture.IsMouseCaptured() && capture.FilterDeviceState(IsMouse(self), size, data))
+ 				LogFirstBlock();
+ 
+ 			return result;
+@@ -89,11 +102,14 @@ namespace DirectInputCapture
+ 
+ 			// A null buffer is a peek/flush; leave it alone.
+ 			const auto& capture = Framework::Input();
+-			if (FAILED(result) || data == nullptr || !capture.IsMouseCaptured())
++			if (FAILED(result) || data == nullptr || !capture.IsAnyCaptured())
+ 				return result;
+ 
+ 			static_assert(sizeof(DWORD) == sizeof(uint32_t));
+-			if (capture.FilterDeviceData(IsMouse(self), reinterpret_cast<uint32_t*>(itemCount)))
++			auto* count = reinterpret_cast<uint32_t*>(itemCount);
++			if (capture.IsKeyboardCaptured() && capture.FilterKeyboardData(IsKeyboard(self), count))
++				LogFirstKeyboardBlock();
++			else if (capture.IsMouseCaptured() && capture.FilterDeviceData(IsMouse(self), count))
+ 				LogFirstBlock();
+ 
+ 			return result;
+@@ -151,13 +167,14 @@ namespace DirectInputCapture
+ 		if (!ansi && !wide)
+ 			return false;
+ 
+-		LOG_INFO("[InputCapture] DirectInput mouse capture installed (A: " << ansi << ", W: " << wide << ")." << std::endl);
++		LOG_INFO("[InputCapture] DirectInput mouse and keyboard capture installed (A: " << ansi << ", W: " << wide << ")." << std::endl);
+ 		return true;
+ 	}
+ 
+ 	void Shutdown()
+ 	{
+ 		Framework::Input().SetMouseCaptured(false);
++		Framework::Input().SetKeyboardCaptured(false);
+ 		patcher.RestoreAll();
+ 	}
+ }
+diff --git a/DLL/Framework/InputCapture.hpp b/DLL/Framework/InputCapture.hpp
+index 6f00595a..b707bd03 100644
+--- a/DLL/Framework/InputCapture.hpp
++++ b/DLL/Framework/InputCapture.hpp
+@@ -5,19 +5,32 @@
+ #include <cstring>
+ 
+ namespace Framework {
+-	// Keeps overlay clicks away from the game. Rocksmith reads the mouse only through DirectInput, so
+-	// swallowing WM_ messages isn't enough: while an overlay owns the mouse, the game's DirectInput mouse
+-	// reads must come back empty. The host patches dinput8 (DirectInputCapture) and routes every read
+-	// through the filters below; the render thread sets the flag once per ImGui frame.
++	// Keeps overlay clicks and typing away from the game. Rocksmith reads the mouse and keyboard through DirectInput,
++	// so swallowing WM_ messages isn't enough: while an overlay owns the mouse, or a text field is being typed into,
++	// the game's DirectInput reads must come back empty. The host patches dinput8 (DirectInputCapture) and routes
++	// every read through the filters below; the render thread sets the flags once per ImGui frame.
+ 	class InputCapture {
+ 	public:
+ 		// DIMOUSESTATE / DIMOUSESTATE2: three LONG axes, then 4 or 8 button bytes.
+ 		static constexpr uint32_t kMouseStateSize = 16;
+ 		static constexpr uint32_t kMouseState2Size = 20;
++		// The keyboard's GetDeviceState format: one byte per DIK_ scan code.
++		static constexpr uint32_t kKeyboardStateSize = 256;
+ 
+ 		void SetMouseCaptured(bool captured) { mouseCaptured.store(captured, std::memory_order_relaxed); }
+ 		[[nodiscard]] bool IsMouseCaptured() const { return mouseCaptured.load(std::memory_order_relaxed); }
+ 
++		// Keyboard: only while a text field is being typed into, not whenever a panel has focus, so gameplay keys keep
++		// working with an overlay open. Once the field ends the capture holds until every key is up, so the Enter or
++		// Escape that closed it doesn't leak its release into the game. Render thread, once per ImGui frame.
++		void UpdateKeyboardCapture(bool textInputWanted, bool anyKeyDown) {
++			const bool held = keyboardCaptured.load(std::memory_order_relaxed) && anyKeyDown;
++			keyboardCaptured.store(textInputWanted || held, std::memory_order_relaxed);
++		}
++		void SetKeyboardCaptured(bool captured) { keyboardCaptured.store(captured, std::memory_order_relaxed); }
++		[[nodiscard]] bool IsKeyboardCaptured() const { return keyboardCaptured.load(std::memory_order_relaxed); }
++		[[nodiscard]] bool IsAnyCaptured() const { return IsMouseCaptured() || IsKeyboardCaptured(); }
++
+ 		// An overlay that takes clicks and keys while the settings menu is closed (a mod's own window) claims input
+ 		// in each frame it draws itself. Claiming per frame means a window that stops drawing (closed, or its mod
+ 		// faulted) gives input back on its own. The host brackets the overlays with Begin/EndOverlayFrame on the
+@@ -49,8 +62,27 @@ namespace Framework {
+ 			return true;
+ 		}
+ 
++		// Keyboard GetDeviceState: every key reads as up.
++		bool FilterKeyboardState(bool isKeyboard, uint32_t size, void* state) const {
++			if (!isKeyboard || state == nullptr || size != kKeyboardStateSize || !IsKeyboardCaptured())
++				return false;
++
++			std::memset(state, 0, size);
++			return true;
++		}
++
++		// Keyboard GetDeviceData: every buffered key event goes.
++		bool FilterKeyboardData(bool isKeyboard, uint32_t* itemCount) const {
++			if (!isKeyboard || itemCount == nullptr || !IsKeyboardCaptured())
++				return false;
++
++			*itemCount = 0;
++			return true;
++		}
++
+ 	private:
+ 		std::atomic<bool> mouseCaptured{ false };
++		std::atomic<bool> keyboardCaptured{ false };
+ 		std::atomic<bool> overlayClaimed{ false };
+ 		std::atomic<bool> overlayInputWanted{ false };
+ 	};
+diff --git a/DLL/Framework/Tests/InputCaptureTests.cpp b/DLL/Framework/Tests/InputCaptureTests.cpp
+index fd3a4bda..6b49bfa8 100644
+--- a/DLL/Framework/Tests/InputCaptureTests.cpp
++++ b/DLL/Framework/Tests/InputCaptureTests.cpp
+@@ -83,6 +83,56 @@ namespace {
+ 		MouseState2 s = Moving();
+ 		Check("released -> state passes", !ic.FilterDeviceState(true, sizeof(s), &s) && s.x == 5);
+ 	}
++
++	void KeyboardCapturedBlanksKeyboard() {
++		InputCapture ic;
++		ic.SetKeyboardCaptured(true);
++		uint8_t keys[InputCapture::kKeyboardStateSize] = {};
++		// DIK_RETURN
++		keys[0x1C] = 0x80;
++		Check("captured keyboard state blanked", ic.FilterKeyboardState(true, sizeof(keys), keys) && keys[0x1C] == 0);
++
++		uint32_t count = 3;
++		Check("captured keyboard events dropped", ic.FilterKeyboardData(true, &count) && count == 0);
++
++		MouseState2 s = Moving();
++		uint32_t mouseCount = 4;
++		Check("keyboard capture leaves the mouse", !ic.FilterDeviceState(true, sizeof(s), &s) && s.x == 5
++			&& !ic.FilterDeviceData(true, &mouseCount) && mouseCount == 4);
++
++		uint8_t mouseSized[InputCapture::kMouseState2Size] = { 1 };
++		Check("keyboard filter ignores other formats", !ic.FilterKeyboardState(true, sizeof(mouseSized), mouseSized) && mouseSized[0] == 1);
++		Check("keyboard filter ignores other devices", !ic.FilterKeyboardState(false, sizeof(keys), keys));
++	}
++
++	void MouseCaptureLeavesKeyboard() {
++		InputCapture ic;
++		ic.SetMouseCaptured(true);
++		uint8_t keys[InputCapture::kKeyboardStateSize] = {};
++		keys[0x1C] = 0x80;
++		uint32_t count = 3;
++		Check("mouse capture leaves keyboard state", !ic.FilterKeyboardState(true, sizeof(keys), keys) && keys[0x1C] == 0x80);
++		Check("mouse capture leaves keyboard events", !ic.FilterKeyboardData(true, &count) && count == 3);
++	}
++
++	void KeyboardCaptureHoldsUntilKeysUp() {
++		InputCapture ic;
++		ic.UpdateKeyboardCapture(false, true);
++		Check("no text field, keys down -> not captured", !ic.IsKeyboardCaptured());
++
++		ic.UpdateKeyboardCapture(true, false);
++		Check("text field active -> captured", ic.IsKeyboardCaptured());
++
++		// Enter closed the field and is still held.
++		ic.UpdateKeyboardCapture(false, true);
++		Check("field ended, key still down -> held", ic.IsKeyboardCaptured());
++
++		ic.UpdateKeyboardCapture(false, false);
++		Check("all keys up -> released", !ic.IsKeyboardCaptured());
++
++		ic.UpdateKeyboardCapture(false, true);
++		Check("released stays released while keys go down", !ic.IsKeyboardCaptured());
++	}
+ }
+ 
+ int main() {
+@@ -91,6 +141,9 @@ int main() {
+ 	OtherDevicesUntouched();
+ 	NullBuffersIgnored();
+ 	ReleaseRestoresInput();
++	KeyboardCapturedBlanksKeyboard();
++	MouseCaptureLeavesKeyboard();
++	KeyboardCaptureHoldsUntilKeysUp();
+ 
+ 	std::cout << (g_failures ? "FAILED" : "ALL PASSED") << " (" << g_failures << " failures)\n";
+ 	return g_failures ? 1 : 0;
+diff --git a/DLL/Framework/docs/input-capture.md b/DLL/Framework/docs/input-capture.md
+index 96138e1b..e2d0a690 100644
+--- a/DLL/Framework/docs/input-capture.md
++++ b/DLL/Framework/docs/input-capture.md
+@@ -23,14 +23,22 @@ game behind it. Swallowing messages in `WndProc` can't stop that.
+   patches `GetDeviceState` (slot 9) and `GetDeviceData` (slot 10) in dinput8's device vtables (one
+   each for A and W). Every device shares them, the game's too. The keyboard and joysticks share those
+   vtables as well, so each hook asks the device for its type (`GetCapabilities`, cached per device)
+-  and only filters mice.
++  and only filters mice (mouse flag) and keyboards (keyboard flag).
+ 
+ `Install()` runs once from `Menu::Init`, on the render thread, not in `DllMain`, because creating a DirectInput
+ object under the loader lock can deadlock. The vtable bookkeeping (originals per vtable and slot, lookup from
+ inside the hook, restore) is `MemUtil::VTablePatcher`. `EndScene` sets the flag after rendering the ImGui frame, and
+ `DLL_PROCESS_DETACH` restores the original vtable slots.
+ 
+-**Keyboard** goes through `WndProc` instead. While the menu is open and an ImGui widget is active
++**Keyboard** has two halves. The game also reads the keyboard through DirectInput, so typing into a text
++field (a name, a search box) drove the song list behind it. While the menu is open (or an overlay claimed
++input) **and** ImGui wants text input (`io.WantTextInput`), `UpdateKeyboardCapture` turns on a second flag
++and the same hooks blank the game's keyboard reads: `FilterKeyboardState` zeroes the 256-byte key array,
++`FilterKeyboardData` drops buffered key events. Only text fields engage it, so gameplay keys keep working
++with a panel focused. Once the field ends the flag holds until every key is up, so the Enter or Escape
++that closed it doesn't leak its release into the game.
++
++Mod hotkeys go through `WndProc`. While the menu is open and an ImGui widget is active
+ (a text field being typed into, a slider being dragged), key messages stop there, so they can't also
+ fire mod hotkeys. The test is `ImGui::IsAnyItemActive()`, not `io.WantCaptureKeyboard`: keyboard nav
+ is on, which makes the latter true whenever the menu has focus, and that would swallow the F9
+diff --git a/DLL/dllmain.cpp b/DLL/dllmain.cpp
+index 48fd2301..db2f2487 100644
+--- a/DLL/dllmain.cpp
++++ b/DLL/dllmain.cpp
+@@ -195,6 +195,17 @@ void UpdateGameWindowStacking() {
+ /// </summary>
+ /// <param name="pDevice"> - Device Pointer</param>
+ /// <returns>HRESULT of the official EndScene</returns>
++namespace {
++	// Any key ImGui still sees held: keyboard capture stays on until the key that ended a text field is released.
++	bool AnyImGuiKeyDown() {
++		for (bool down : ImGui::GetIO().KeysDown) {
++			if (down)
++				return true;
++		}
++		return false;
++	}
++}
++
+ HRESULT APIENTRY D3DHooks::Hook_EndScene(IDirect3DDevice9* pDevice) {
+ 	HRESULT originalReturn = oEndScene(pDevice);
+ 	if (Menu::IsOverlayCall()) {
+@@ -213,8 +224,10 @@ HRESULT APIENTRY D3DHooks::Hook_EndScene(IDirect3DDevice9* pDevice) {
+ 	Framework::Draw().RunFrame(pDevice); // Before the ImGui frame, so a mod's HUD layout change lands this frame.
+ 	Menu::Init(pDevice, (LONG_PTR)WndProc);
+ 	Menu::RenderImGuiMenu();
+-	Framework::Input().SetMouseCaptured((Menu::InputWanted() || CalibrationMod::OverlayVisible())
+-		&& ImGui::GetIO().WantCaptureMouse);
++	const bool inputWanted = Menu::InputWanted();
++	const bool windowTakesMouse = inputWanted || CalibrationMod::OverlayVisible();
++	Framework::Input().SetMouseCaptured(windowTakesMouse && ImGui::GetIO().WantCaptureMouse);
++	Framework::Input().UpdateKeyboardCapture(inputWanted && ImGui::GetIO().WantTextInput, AnyImGuiKeyDown());
+ 	D3D::LoadTextures(pDevice);
+ 	D3DHooks::CheckRecreateTextures(pDevice);
+ 	Framework::Draw().RunPendingReleases();

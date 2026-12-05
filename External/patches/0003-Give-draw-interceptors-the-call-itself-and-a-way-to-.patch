@@ -1,0 +1,304 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cheesewizard <cheesewizard.dev@outlook.com>
+Date: Tue, 27 Oct 2026 17:40:53 +0000
+Subject: [PATCH 3/5] Give draw interceptors the call itself and a way to
+ re-issue it
+
+DrawContext gains call (a DrawCall): the primitive type, base and min
+vertex index, vertex count, start index, primitive count, stream 0 as
+bound (buffer, offset, stride), the UP draws' vertex and index data and
+index format, and the game's call site (_ReturnAddress() in each hook).
+The hooks fill it with plain stores before asking for interceptors. The
+return address tells apart draws that share a mesh signature.
+
+DrawOriginal() issues the draw through the original device method (the
+trampoline, so it never walks the interceptors again), as made or with
+changed arguments: a sub-range of the indices, or once per instance
+after rebinding the instance streams. An interceptor that re-issues
+returns Hide.
+---
+ DLL/D3D/D3DHooks.cpp                      | 52 +++++++++++++++++++++++
+ DLL/Framework/DrawRegistry.cpp            | 16 +++++++
+ DLL/Framework/DrawRegistry.hpp            | 35 +++++++++++++++
+ DLL/Framework/Tests/DrawRegistryTests.cpp | 36 ++++++++++++++++
+ DLL/Framework/docs/draw-registry.md       | 15 +++++++
+ 5 files changed, 154 insertions(+)
+
+diff --git a/DLL/D3D/D3DHooks.cpp b/DLL/D3D/D3DHooks.cpp
+index 285ab6ef..d497719f 100644
+--- a/DLL/D3D/D3DHooks.cpp
++++ b/DLL/D3D/D3DHooks.cpp
+@@ -1,13 +1,34 @@
+ #include "../stdafx.h"
+ #include "D3DHooks.hpp"
+ #include "../Framework/Framework.hpp"
++#include <intrin.h>
+ namespace DeviceEvent = Framework::DeviceEvent;
+ using Framework::DrawContext;
+ using Framework::DrawResult;
+ using Framework::DrawOutcome;
+ using Framework::DrawPath;
+ 
++// DrawContext::DrawOriginal: the trampolines, so a re-issued draw never walks the interceptors again.
++static long IssueOriginalDraw(IDirect3DDevice9* device, DrawPath path, const Framework::DrawCall& call) {
++	const auto type = static_cast<D3DPRIMITIVETYPE>(call.primitiveType);
++	switch (path) {
++		case DrawPath::Indexed:
++			return oDrawIndexedPrimitive(device, type, call.baseVertexIndex, call.minVertexIndex, call.numVertices, call.startIndex, call.primitiveCount);
++		case DrawPath::Primitive:
++			return oDrawPrimitive(device, type, call.startIndex, call.primitiveCount);
++		case DrawPath::PrimitiveUP:
++			return oDrawPrimitiveUP(device, type, call.primitiveCount, call.vertexData, call.stream0Stride);
++		case DrawPath::IndexedUP:
++			return oDrawIndexedPrimitiveUP(device, type, call.minVertexIndex, call.numVertices, call.primitiveCount, call.indexData,
++				static_cast<D3DFORMAT>(call.indexFormat), call.vertexData, call.stream0Stride);
++		default:
++			return D3DERR_INVALIDCALL;
++	}
++}
++
+ void D3DHooks::InitializeCrcProvider() {
++	Framework::DrawContext::SetOriginalDraw(&IssueOriginalDraw);
++
+ 	Framework::DrawContext::SetDefaultCrcProvider([](IDirect3DDevice9* device, DWORD stage) -> std::optional<DWORD> {
+ 		if (!device) return std::nullopt;
+ 		LPDIRECT3DBASETEXTURE9 pBase = nullptr;
+@@ -34,6 +55,13 @@ HRESULT APIENTRY D3DHooks::Hook_DP(IDirect3DDevice9* pDevice, D3DPRIMITIVETYPE P
+ 	Mesh currentMesh(Stride, PrimCount, 0);
+ 	ThiccMesh currentThicc(Stride, PrimCount, 0, StartIndex, StartRegister, PrimType, decl->Type, VectorCount, NumElements);
+ 	DrawContext ctx{ pDevice, currentMesh, currentThicc, DrawPath::Primitive, GameState::IsInSong() };
++	ctx.call.primitiveType = PrimType;
++	ctx.call.startIndex = StartIndex;
++	ctx.call.primitiveCount = PrimCount;
++	ctx.call.stream0 = Stream_Data;
++	ctx.call.stream0Offset = Offset;
++	ctx.call.stream0Stride = Stride;
++	ctx.call.returnAddress = _ReturnAddress();
+ 	auto active = Framework::Draw().ActiveSnapshot(DrawPath::Primitive);
+ 	for (const auto& e : *active) {
+ 		DrawResult r = Framework::Draw().Intercept(e, ctx);
+@@ -57,6 +85,11 @@ HRESULT APIENTRY D3DHooks::Hook_DrawPrimitiveUP(IDirect3DDevice9* pDevice, D3DPR
+ 		Mesh currentMesh(VertexStreamZeroStride, PrimCount, 0);
+ 		ThiccMesh currentThicc(VertexStreamZeroStride, PrimCount, 0, 0, StartRegister, PrimType, decl->Type, VectorCount, NumElements);
+ 		DrawContext ctx{ pDevice, currentMesh, currentThicc, DrawPath::PrimitiveUP, GameState::IsInSong() };
++		ctx.call.primitiveType = PrimType;
++		ctx.call.primitiveCount = PrimCount;
++		ctx.call.stream0Stride = VertexStreamZeroStride;
++		ctx.call.vertexData = pVertexStreamZeroData;
++		ctx.call.returnAddress = _ReturnAddress();
+ 		for (const auto& e : *active) {
+ 			DrawResult r = Framework::Draw().Intercept(e, ctx);
+ 			switch (r.outcome) {
+@@ -80,6 +113,15 @@ HRESULT APIENTRY D3DHooks::Hook_DrawIndexedPrimitiveUP(IDirect3DDevice9* pDevice
+ 		Mesh currentMesh(VertexStreamZeroStride, PrimCount, NumVertices);
+ 		ThiccMesh currentThicc(VertexStreamZeroStride, PrimCount, NumVertices, 0, StartRegister, PrimType, decl->Type, VectorCount, NumElements);
+ 		DrawContext ctx{ pDevice, currentMesh, currentThicc, DrawPath::IndexedUP, GameState::IsInSong() };
++		ctx.call.primitiveType = PrimType;
++		ctx.call.minVertexIndex = MinVertexIndex;
++		ctx.call.numVertices = NumVertices;
++		ctx.call.primitiveCount = PrimCount;
++		ctx.call.stream0Stride = VertexStreamZeroStride;
++		ctx.call.vertexData = pVertexStreamZeroData;
++		ctx.call.indexData = pIndexData;
++		ctx.call.indexFormat = IndexDataFormat;
++		ctx.call.returnAddress = _ReturnAddress();
+ 		for (const auto& e : *active) {
+ 			DrawResult r = Framework::Draw().Intercept(e, ctx);
+ 			switch (r.outcome) {
+@@ -314,6 +356,16 @@ HRESULT APIENTRY D3DHooks::Hook_DIP(IDirect3DDevice9* pDevice, D3DPRIMITIVETYPE
+ 
+ 	// Interceptor Registry Walk
+ 	DrawContext ctx{ pDevice, current, currentThicc, DrawPath::Indexed, GameState::IsInSong() };
++	ctx.call.primitiveType = PrimType;
++	ctx.call.baseVertexIndex = BaseVertexIndex;
++	ctx.call.minVertexIndex = MinVertexIndex;
++	ctx.call.numVertices = NumVertices;
++	ctx.call.startIndex = StartIndex;
++	ctx.call.primitiveCount = PrimCount;
++	ctx.call.stream0 = Stream_Data;
++	ctx.call.stream0Offset = Offset;
++	ctx.call.stream0Stride = Stride;
++	ctx.call.returnAddress = _ReturnAddress();
+ 	auto active = Framework::Draw().ActiveSnapshot(DrawPath::Indexed);
+ 	for (const auto& e : *active) {
+ 		DrawResult r = Framework::Draw().Intercept(e, ctx);
+diff --git a/DLL/Framework/DrawRegistry.cpp b/DLL/Framework/DrawRegistry.cpp
+index 503e48f0..39ba82ee 100644
+--- a/DLL/Framework/DrawRegistry.cpp
++++ b/DLL/Framework/DrawRegistry.cpp
+@@ -10,6 +10,7 @@
+ 
+ namespace Framework {
+ 	static DrawContext::CrcSource s_defaultCrcProvider = nullptr;
++	static DrawContext::OriginalDraw s_originalDraw = nullptr;
+ 
+ 	void DrawContext::SetDefaultCrcProvider(CrcSource provider) {
+ 		s_defaultCrcProvider = std::move(provider);
+@@ -43,6 +44,21 @@ namespace Framework {
+ 		return computed;
+ 	}
+ 
++	void DrawContext::SetOriginalDraw(OriginalDraw issue) {
++		s_originalDraw = issue;
++	}
++
++	long DrawContext::DrawOriginal() const {
++		return DrawOriginal(call);
++	}
++
++	long DrawContext::DrawOriginal(const DrawCall& changed) const {
++		// D3DERR_INVALIDCALL; this file doesn't include d3d9.h.
++		constexpr long invalidCall = static_cast<long>(0x8876086CL);
++		if (!s_originalDraw || !device) return invalidCall;
++		return s_originalDraw(device, path, changed);
++	}
++
+ 	void DrawContext::AfterDraw(std::function<void()> restore) {
+ 		if (restore) restores.push_back(std::move(restore));
+ 	}
+diff --git a/DLL/Framework/DrawRegistry.hpp b/DLL/Framework/DrawRegistry.hpp
+index 61f24550..54899e8b 100644
+--- a/DLL/Framework/DrawRegistry.hpp
++++ b/DLL/Framework/DrawRegistry.hpp
+@@ -16,6 +16,7 @@ using DWORD = unsigned long;
+ 
+ struct IDirect3DDevice9;
+ struct IDirect3DTexture9;
++struct IDirect3DVertexBuffer9;
+ #ifndef LPDIRECT3DTEXTURE9
+ using LPDIRECT3DTEXTURE9 = IDirect3DTexture9*;
+ #endif
+@@ -54,12 +55,35 @@ namespace Framework {
+ 		LPDIRECT3DTEXTURE9 texture = nullptr;  // for ReplaceTexture
+ 	};
+ 
++	// The draw call as the game made it, for interceptors that tell draws apart by where they come from or that
++	// re-issue them (DrawContext::DrawOriginal). The hooks fill it on every walk; nothing in it is looked up or
++	// AddRef'd, so it costs a few stores per draw. Pointers are only valid during the draw.
++	struct DrawCall {
++		unsigned primitiveType = 0;         // D3DPRIMITIVETYPE
++		int baseVertexIndex = 0;            // Indexed
++		unsigned minVertexIndex = 0;        // Indexed, IndexedUP
++		unsigned numVertices = 0;           // Indexed, IndexedUP
++		unsigned startIndex = 0;            // Indexed: first index. Primitive: first vertex. UP: 0
++		unsigned primitiveCount = 0;
++		// Stream 0 as bound for the draw (Indexed, Primitive); for UP draws only the stride, which is the call's own.
++		IDirect3DVertexBuffer9* stream0 = nullptr;
++		unsigned stream0Offset = 0;
++		unsigned stream0Stride = 0;
++		const void* vertexData = nullptr;   // UP: pVertexStreamZeroData
++		const void* indexData = nullptr;    // IndexedUP: pIndexData
++		unsigned indexFormat = 0;           // IndexedUP: D3DFORMAT
++		// Where the game's device call returns to (_ReturnAddress() in the hook). The same native draw site returns to
++		// the same address every frame, so it tells apart draws that share a mesh signature.
++		const void* returnAddress = nullptr;
++	};
++
+ 	struct DrawContext {
+ 		IDirect3DDevice9* device = nullptr;
+ 		const Mesh& mesh;
+ 		const ThiccMesh& thicc;
+ 		DrawPath path = DrawPath::Indexed;
+ 		bool inSong = false;
++		DrawCall call;
+ 
+ 		using CrcSource = std::function<std::optional<DWORD>(IDirect3DDevice9*, DWORD stage)>;
+ 
+@@ -80,6 +104,17 @@ namespace Framework {
+ 		// Set by the host/D3D hook layer during startup.
+ 		static void SetDefaultCrcProvider(CrcSource provider);
+ 
++		// Issues the draw through the original device method, not back through the hooks: as the game made it, or
++		// with changed arguments (a range of it: another startIndex / primitiveCount), as often as needed, e.g. once
++		// per instance with the interceptor's own stream bindings. Return Hide afterwards, or the hook draws it again.
++		// Returns the HRESULT, or D3DERR_INVALIDCALL when no host issuer is set (tests).
++		long DrawOriginal() const;
++		long DrawOriginal(const DrawCall& changed) const;
++
++		// Set by the host's hooks at startup: calls the original method for `path`.
++		using OriginalDraw = long (*)(IDirect3DDevice9* device, DrawPath path, const DrawCall& call);
++		static void SetOriginalDraw(OriginalDraw issue);
++
+ 		// Undo a device-state change once this draw is over, whether it was drawn, shown early or hidden.
+ 		// Runs newest-first when the hook's DrawContext goes out of scope, i.e. after the original draw.
+ 		// Use for per-draw state such as viewport or scissor.
+diff --git a/DLL/Framework/Tests/DrawRegistryTests.cpp b/DLL/Framework/Tests/DrawRegistryTests.cpp
+index 3bf58a2a..436e3f5d 100644
+--- a/DLL/Framework/Tests/DrawRegistryTests.cpp
++++ b/DLL/Framework/Tests/DrawRegistryTests.cpp
+@@ -5,6 +5,7 @@
+ #include <iostream>
+ #include <stdexcept>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ // Dummy types for unit tests
+@@ -325,6 +326,41 @@ int main() {
+ 		Check("restores run in reverse order", order == std::vector<int>{ 2, 1 });
+ 	}
+ 
++	// DrawOriginal re-issues the call through the host's issuer, as made or changed, and fails without one.
++	{
++		auto* device = reinterpret_cast<IDirect3DDevice9*>(static_cast<std::uintptr_t>(0x1000));
++		DrawContext ctx(device, dummyMesh, dummyThicc, DrawPath::Indexed, true);
++		ctx.call.startIndex = 30;
++		ctx.call.primitiveCount = 10;
++		int returnSite = 0;
++		ctx.call.returnAddress = &returnSite;
++
++		Check("no issuer -> D3DERR_INVALIDCALL", ctx.DrawOriginal() == static_cast<long>(0x8876086CL));
++
++		static std::vector<std::pair<unsigned, unsigned>> issued;
++		static DrawPath issuedPath = DrawPath::Primitive;
++		issued.clear();
++		DrawContext::SetOriginalDraw([](IDirect3DDevice9*, DrawPath path, const Framework::DrawCall& call) -> long {
++			issuedPath = path;
++			issued.emplace_back(call.startIndex, call.primitiveCount);
++			return 0;
++		});
++
++		Check("DrawOriginal issues the call as made", ctx.DrawOriginal() == 0
++			&& issued.size() == 1 && issued[0] == std::make_pair(30u, 10u) && issuedPath == DrawPath::Indexed);
++
++		Framework::DrawCall range = ctx.call;
++		range.startIndex += 6;
++		range.primitiveCount = 4;
++		ctx.DrawOriginal(range);
++		Check("DrawOriginal(changed) issues the changed range", issued.size() == 2 && issued[1] == std::make_pair(36u, 4u));
++		Check("the context's own call is unchanged", ctx.call.startIndex == 30 && ctx.call.returnAddress == &returnSite);
++
++		DrawContext noDevice(nullptr, dummyMesh, dummyThicc);
++		Check("no device -> not issued", noDevice.DrawOriginal() != 0 && issued.size() == 2);
++		DrawContext::SetOriginalDraw(nullptr);
++	}
++
+ 	// Frame callbacks follow enabled state; reset callbacks reach every registered mod; RemoveMod drops both.
+ 	{
+ 		auto* device = reinterpret_cast<IDirect3DDevice9*>(static_cast<std::uintptr_t>(0x1000));
+diff --git a/DLL/Framework/docs/draw-registry.md b/DLL/Framework/docs/draw-registry.md
+index d664a06d..c4e34466 100644
+--- a/DLL/Framework/docs/draw-registry.md
++++ b/DLL/Framework/docs/draw-registry.md
+@@ -510,6 +510,21 @@ original draw call, and on the `Hide`/`Show` early returns too, so a terminal ou
+ interceptor can't leak the state. Only draws that reach the walk are covered: `Hook_DIP` has a few
+ early returns above it.
+ 
++### The draw call and `DrawOriginal`
++
++`ctx.call` (`DrawCall`) is the call as the game made it: primitive type, base/min vertex index, vertex count,
++start index (first vertex on `Primitive`), primitive count, stream 0 as bound (buffer, offset, stride; for UP
++draws the call's stride, vertex data and, on `IndexedUP`, index data and format), and `returnAddress`, the
++game's call site (`_ReturnAddress()` in the hook). The hooks fill it with plain stores, so it costs nothing
++when unused. The return address is how an interceptor tells apart draws that share a mesh signature: one
++native draw site returns to the same address every frame.
++
++`ctx.DrawOriginal()` issues the draw through the original device method (the trampoline, so it never walks the
++interceptors again). `ctx.DrawOriginal(changed)` issues a modified copy, e.g. a sub-range of an index buffer
++(`startIndex` / `primitiveCount`), or the same call once per instance after rebinding the instance streams. An
++interceptor that re-issues returns `Hide`, or the hook draws the whole thing again. Register such an
++interceptor after the texture interceptors (a positive priority), so what it draws carries their textures.
++
+ `DrawPath::IndexedUP` / `PrimitiveUP` are walked by `Hook_DrawIndexedPrimitiveUP` /
+ `Hook_DrawPrimitiveUP` (added with Ultrawide), the same way as `Hook_DP`, with the matching path and
+ `VertexStreamZeroStride` as the stride. When nothing is registered for a UP path, the hook skips

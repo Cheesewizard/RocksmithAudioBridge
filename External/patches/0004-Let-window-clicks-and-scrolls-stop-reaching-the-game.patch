@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cheesewizard <cheesewizard.dev@outlook.com>
+Date: Tue, 27 Oct 2026 19:08:00 +0000
+Subject: [PATCH 4/5] Let window clicks and scrolls stop reaching the game
+
+RenderImGuiMenu ended every frame with CaptureKeyboardFromApp(false) and
+CaptureMouseFromApp(false). In ImGui 1.85 those force io.WantCapture*
+to false at the next NewFrame, so EndScene's SetMouseCaptured(... &&
+WantCaptureMouse) never engaged: clicking or scrolling a window also
+drove the game. They are gone, and while input is wanted the window
+procedure also keeps mouse messages over a window away from the game and
+mod hotkeys. The calibration overlay's mouse capture, which the same
+calls defeated, now engages too.
+---
+ DLL/Menu.cpp    | 4 ++--
+ DLL/dllmain.cpp | 9 ++++++++-
+ 2 files changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/DLL/Menu.cpp b/DLL/Menu.cpp
+index c66caa77..d3ffed23 100644
+--- a/DLL/Menu.cpp
++++ b/DLL/Menu.cpp
+@@ -354,8 +354,8 @@ namespace Menu {
+ 		ImGui::Render();
+ 		ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+ 
+-		ImGui::CaptureKeyboardFromApp(false);
+-		ImGui::CaptureMouseFromApp(false);
++		// Never call CaptureKeyboardFromApp(false) or CaptureMouseFromApp(false) here: in ImGui 1.85 they force
++		// io.WantCapture* to false at the next NewFrame, which stops EndScene's mouse capture.
+ 	}
+ 
+ 	void Init(IDirect3DDevice9* pDevice, LONG_PTR WndProc) {
+diff --git a/DLL/dllmain.cpp b/DLL/dllmain.cpp
+index db2f2487..773f68c8 100644
+--- a/DLL/dllmain.cpp
++++ b/DLL/dllmain.cpp
+@@ -106,9 +106,16 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM keyPressed, LPARAM lParam) {
+ 			return true;
+ 	}
+ 
++	// The cursor is over a window: its mouse messages are the window's. The game reads the mouse through DirectInput,
++	// which Framework::Input() holds back at the same time; this keeps the window messages away from the game and mods.
++	const bool mouseMessage = msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
++	const bool overWindow = inputWanted && Menu::ImGuiInit && ImGui::GetIO().WantCaptureMouse;
++	if (mouseMessage && overWindow)
++		return true;
++
+ 	// Typing into a text field or nudging a slider mustn't also fire mod hotkeys. Not io.WantCaptureKeyboard:
+ 	// with keyboard nav on it's true whenever the menu has focus, which would eat the key that closes it.
+-	if (Menu::InputWanted() && Menu::ImGuiInit && ImGui::IsAnyItemActive()) {
++	if (inputWanted && Menu::ImGuiInit && ImGui::IsAnyItemActive()) {
+ 		switch (msg) {
+ 			case WM_KEYDOWN:
+ 			case WM_KEYUP:

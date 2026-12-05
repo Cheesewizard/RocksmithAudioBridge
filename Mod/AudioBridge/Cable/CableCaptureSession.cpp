@@ -7,6 +7,7 @@
 #include "../Engine/GameToneLatency.hpp"
 #include "../Engine/LatencyLoopback.hpp"
 #include "../Engine/OutputReserve.hpp"
+#include "../../Core/AudioBridgeIni.hpp"
 #include <avrt.h>
 #include <filesystem>
 #include <functiondiscoverykeys_devpkey.h>
@@ -133,8 +134,8 @@ namespace Audio::PersistentInput
 			g_choice = endpointId;
 			g_choiceRead = true;
 		}
-		// An empty choice deletes the key rather than writing "CableInputDevice=".
-		WritePrivateProfileStringW(L"Audio Bridge", L"CableInputDevice", endpointId.empty() ? nullptr : endpointId.c_str(), GameFolderFile(L"RSMods.ini").c_str());
+		// An empty choice (automatic) is saved as "CableInputDevice=", which reads back as none.
+		AudioBridge::Ini::Save(L"Audio Bridge", L"CableInputDevice", endpointId, "Cable input device");
 		g_choiceGeneration.fetch_add(1);
 		LOG_INFO("(PERSISTENT INPUT) Player 1 input set to " << (endpointId.empty() ? std::string("automatic") : "a chosen device") << std::endl);
 	}

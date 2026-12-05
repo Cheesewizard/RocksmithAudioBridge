@@ -1,11 +1,13 @@
 #include "PageCommon.hpp"
 
 #include "../../AudioBridge/Engine/AudioBridgeEngine.hpp"
+#include "../../Core/KeyNameLookup.hpp"
 #include "../../Core/Text.hpp"
 
 #include "Framework/Framework.hpp"
 #include "SettingEdits.hpp"
 #include "Settings.hpp"
+#include "Framework/KeyNames.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -83,21 +85,12 @@ namespace AudioBridge::Pages
 			}
 		}
 
-		// RSMods.ini's name for a key ("VK_INSERT"); empty when upstream's key table has none.
-		std::string VkName(unsigned int vk)
-		{
-			for (const auto& [name, code] : Settings::keyMap)
-				if (code == vk) return name;
-			return {};
-		}
-
 		// The key a binding has now, or the one an edit is still saving.
 		unsigned int BoundKey(const std::string& bindName)
 		{
 			if (const auto pending = SettingEdits::PendingValue(bindName))
 			{
-				const auto found = Settings::keyMap.find(*pending);
-				return found != Settings::keyMap.end() ? found->second : 0;
+				return Framework::VirtualKeyFromName(*pending);
 			}
 			return Settings::GetKeyBind(bindName);
 		}
@@ -323,7 +316,7 @@ namespace AudioBridge::Pages
 					if (bind.key == bindName) self = &bind;
 					else if (!clash && BoundKey(bind.key) == vk) clash = &bind;
 				}
-				const std::string vkName = VkName(vk);
+				const std::string vkName = AudioBridge::KeyNames::NameFromVirtualKey(vk);
 				const char* extra = extraReason ? extraReason(vk) : nullptr;
 				if (const char* reason = ReservedKeyReason(vk)) message = reason;
 				else if (extra) message = extra;

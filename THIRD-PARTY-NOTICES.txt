@@ -18,8 +18,10 @@ What ships where
   stompbox-capi.dll        the Stompbox engine, GPL-3.0, a separate DLL
   RSMods\RSMods.exe and its folder
                            upstream RSMods' configurator, installed unchanged from upstream's payload
-  RSMods\AudioBridge\      our helper exe (MIT, ours) with ONNX Runtime, soxr.dll and rswindowcapture.dll
-  RocksmithAudioBridge\    our desktop app (MIT, ours), self-contained .NET 8 with Avalonia
+  RSMods\AudioBridge\      our helper exe (MIT, ours) with ONNX Runtime, soxr.dll, rswindowcapture.dll, NVorbis and
+                           tools\ (ww2ogg, revorb); it carries the Note by Note models, which are not MIT
+                           (MODEL-LICENSE.txt)
+  RocksmithAudioBridge\    our desktop app (MIT, ours), self-contained .NET 10 with Avalonia
   UsbDk                    installed system-wide from the official UsbDk 1.0.22 x64 MSI (Apache-2.0)
 
 
@@ -80,27 +82,52 @@ SoX Resampler (soxr)       GNU Lesser General Public License 2.1. Copyright (c) 
                            ThirdParty\soxr\COPYING.LGPL, ThirdParty\soxr\LICENCE. Source:
                            https://sourceforge.net/projects/soxr/ and RSModsPlus/Native/soxr in our source.
 Newtonsoft.Json 13         MIT License. Copyright (c) 2007 James Newton-King.
-Rocksmith2014PsarcLib, BouncyCastle, Pfim, ww2ogg, revorb, oggdec
-                           Inherited from upstream RSMods' runtime assets, each under its own licence.
+.NET 10 runtime            MIT License. Copyright (c) .NET Foundation and Contributors. (Self-contained publish.)
+FSharp.Core, Microsoft.IO.RecyclableMemoryStream
+                           MIT License. Copyright (c) Microsoft Corporation and contributors.
+Rocksmith2014.PSARC        MIT License. Copyright (c) 2020 Tapio Malmberg. Part of DLC Builder's Rocksmith2014.NET,
+                           from upstream RSMods' Deps\. Source: https://github.com/iminashi/Rocksmith2014.NET
+ww2ogg 0.19                BSD 3-Clause License. Copyright (c) 2002, Xiph.org Foundation; Copyright (c) 2009-2016,
+                           Adam Gashlin. tools\ww2ogg.exe, with tools\packed_codebooks_aoTuV_603.bin (the aoTuV beta
+                           6.03 Vorbis codebooks ww2ogg ships with). ThirdParty\ww2ogg\COPYING.
+                           Source: https://github.com/hcs64/ww2ogg
+revorb                     ISC License. Copyright (c) 2008, Jiri Hruska. tools\revorb.exe, which also contains libogg
+                           and libvorbis (BSD 3-Clause, Copyright (c) 2002, Xiph.org Foundation).
+                           ThirdParty\revorb\LICENSE.
+                           Source: https://github.com/overtools/librevorb
+NVorbis 0.10.5             MIT License. Copyright (c) 2020 Andrew Ward. Decodes Speaker Mode's Ogg Vorbis to WAV.
+                           ThirdParty\NVorbis\LICENSE.
+FretNet                    MIT License. Copyright (c) 2023 Frank Cwitkowitz. Note by Note's models use the FretNet
+                           architecture: F. Cwitkowitz, T. Hirvonen and A. Klapuri, "FretNet: Continuous-Valued Pitch
+                           Contour Streaming for Polyphonic Guitar Tablature Transcription", ICASSP 2023.
+                           Source: https://github.com/cwitkowitz/guitar-transcription-continuous
+GuitarSet                  Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/).
+                           Note by Note's guitar model was trained on GuitarSet: Q. Xi, R. Bittner, J. Pauwels, X. Ye
+                           and J. P. Bello, "GuitarSet: A Dataset for Guitar Transcription", ISMIR 2018,
+                           https://doi.org/10.5281/zenodo.3371780. The dataset itself is not included.
+The trained models         Ours, all rights reserved; not under the MIT License. MODEL-LICENSE.txt.
 
 RocksmithAudioBridge\ (desktop app)
 -----------------------------------
-.NET 8 runtime             MIT License. Copyright (c) .NET Foundation and Contributors. (Self-contained publish.)
+.NET 10 runtime            MIT License. Copyright (c) .NET Foundation and Contributors. (Self-contained publish.)
 Avalonia                   MIT License. Copyright (c) AvaloniaUI OU and The Avalonia Project contributors.
 Avalonia.Themes.Fluent     MIT License. Same as Avalonia.
 CommunityToolkit.Mvvm      MIT License. Copyright (c) .NET Foundation and Contributors.
 NAudio.Wasapi              MIT License. Copyright (c) 2020 Mark Heath.
-Microsoft.Win32.Registry, System.Security.Permissions
+System.Security.Permissions, System.Configuration.ConfigurationManager
                            MIT License. Copyright (c) .NET Foundation and Contributors.
+FSharp.Core, Microsoft.IO.RecyclableMemoryStream, Newtonsoft.Json 13
+                           MIT License. Copyright (c) Microsoft Corporation and contributors; Newtonsoft.Json
+                           Copyright (c) 2007 James Newton-King.
 Inter font                 SIL Open Font License 1.1. Copyright (c) 2016 The Inter Project Authors
                            (https://github.com/rsms/inter). Embedded in Avalonia.Fonts.Inter.dll. Text below.
-RocksmithToolkitLib, SevenZipSharp, 7-Zip (7z64.dll), MiscUtil, zlib.net, X360, ddc and the tools\ helpers
-                           Inherited from upstream RSMods' runtime assets (External/RSMods/RuntimeAssets) for the
-                           Note by Note menu installer, each under its own licence.
+Rocksmith2014.PSARC, SevenZipSharp, 7-Zip (7z64.dll)
+                           From upstream RSMods (Deps\ and RuntimeAssets\) for the Note by Note menu installer,
+                           each under its own licence. PsarcPacker.cs is upstream's source, compiled in.
 
 Installer (RocksmithAudioBridge-Setup.exe)
 ------------------------------------------
-.NET 8 runtime, Avalonia, Avalonia.Themes.Fluent, Inter font: as above. Upstream RSMods' Installer.Core is compiled
+.NET 10 runtime, Avalonia, Avalonia.Themes.Fluent, Inter font: as above. Upstream RSMods' Installer.Core is compiled
 in (External/RSMods/Installer.Core, published without a licence, used as upstream's framework).
 
 UsbDk

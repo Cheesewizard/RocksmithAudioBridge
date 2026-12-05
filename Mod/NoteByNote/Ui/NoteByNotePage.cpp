@@ -286,7 +286,7 @@ namespace NoteByNote::Ui
 
 	void RegisterNoteByNotePage()
 	{
-		AudioBridge::Shell::RegisterPage({ "note-by-note", "Practice", Glyph::MusicNote, "Note by Note", 10, NoteByNotePage,
+		AudioBridge::Shell::RegisterPage({ "note-by-note", "Practice", Glyph::MusicNote, "Note by Note", 20, NoteByNotePage,
 			IsPageAvailable, HudEditorWhilePageShows });
 	}
 }

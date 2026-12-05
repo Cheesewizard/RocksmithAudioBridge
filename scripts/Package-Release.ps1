@@ -33,7 +33,7 @@
 .PARAMETER SkipConfigurator
 	Use the existing External\RSMods\Build\Artifacts\installer payload instead of publishing upstream's configurator.
 .PARAMETER SkipHelper
-	Use the existing Helper\bin\Release\net472 output. The helper build needs the FretNet ONNX models:
+	Use the existing build\release\helper-publish output. The helper build needs the FretNet ONNX models:
 	RSMODSPLUS_TOOLS_DIR (folder holding ml-training\models) or -p:MlModelPath / -p:MlBassModelPath.
 .PARAMETER StageOnly
 	All of the Skip switches: stage and package what is already built.
@@ -118,7 +118,7 @@ if ($special -notlike '*RocksmithAudioBridge*') { throw "build\mod\xinput1_3.dll
 Invoke-Step 'Installer CLI (manifest validator)' {
 	dotnet build (Join-Path $repo 'InstallerNext\InstallerNext.Cli\InstallerNext.Cli.csproj') -c $Configuration --nologo -v q
 }
-$cli = Join-Path $repo "InstallerNext\InstallerNext.Cli\bin\$Configuration\net8.0-windows\RocksmithAudioBridge.Setup.Cli.exe"
+$cli = Join-Path $repo "InstallerNext\InstallerNext.Cli\bin\$Configuration\net10.0-windows\RocksmithAudioBridge.Setup.Cli.exe"
 Invoke-Step 'Validate mods.manifest.json' { & $cli --validate-manifest $modManifest }
 
 # ---- 2. upstream's configurator payload ----------------------------------------------------------------------------
@@ -145,11 +145,15 @@ if (-not $SkipNative) {
 # ---- 4. helper exe ---------------------------------------------------------------------------------------------------
 if (-not $SkipHelper) {
 	if (-not $env:RSMODSPLUS_TOOLS_DIR) { Write-Warning 'RSMODSPLUS_TOOLS_DIR is not set: the helper build needs the FretNet ONNX models (pass -p:MlModelPath/-p:MlBassModelPath through Directory.Build.rsp, or set it).' }
-	Invoke-Step 'Helper exe (net472 x64: ONNX Runtime, soxr, WindowCapture)' {
-		dotnet build (Join-Path $repo 'Helper\Helper.csproj') -c $Configuration --nologo -v q
+	# Self-contained like the desktop app: a player's Windows has no .NET 10 runtime of its own.
+	Invoke-Step 'Helper exe publish (self-contained win-x64: ONNX Runtime, soxr, WindowCapture, tools)' {
+		$helperPublish = Join-Path $release 'helper-publish'
+		if (Test-Path $helperPublish) { Remove-Item -Recurse -Force $helperPublish }
+		dotnet publish (Join-Path $repo 'Helper\Helper.csproj') -c $Configuration -r win-x64 --self-contained true `
+			-p:DeployToGame=false -o $helperPublish --nologo -v q
 	}
 }
-$helperOut = Join-Path $repo "Helper\bin\$Configuration\net472"
+$helperOut = Join-Path $release 'helper-publish'
 
 # ---- 5. desktop app --------------------------------------------------------------------------------------------------
 $appOut = Join-Path $release 'app-publish'
@@ -210,6 +214,10 @@ $licences = @{
 	'ThirdParty\UsbDk\LICENSE.txt'                      = 'build\resources\UsbDk\LICENSE.txt'
 	'ThirdParty\soxr\COPYING.LGPL'                      = 'RSModsPlus\Native\soxr\COPYING.LGPL'
 	'ThirdParty\soxr\LICENCE'                           = 'RSModsPlus\Native\soxr\LICENCE'
+	'ThirdParty\ww2ogg\COPYING'                         = 'Helper\ThirdParty\ww2ogg\COPYING'
+	'ThirdParty\revorb\LICENSE'                         = 'Helper\ThirdParty\revorb\LICENSE'
+	'ThirdParty\NVorbis\LICENSE'                        = 'Helper\ThirdParty\NVorbis\LICENSE'
+	'MODEL-LICENSE.txt'                                 = 'MODEL-LICENSE.txt'
 }
 foreach ($entry in $licences.GetEnumerator()) { Copy-Into (Join-Path $repo $entry.Value) (Join-Path $notices $entry.Key) }
 $onnx = Join-Path $env:USERPROFILE '.nuget\packages\microsoft.ml.onnxruntime\1.24.4'

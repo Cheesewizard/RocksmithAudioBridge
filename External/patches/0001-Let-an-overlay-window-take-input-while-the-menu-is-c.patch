@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cheesewizard <cheesewizard.dev@outlook.com>
+Date: Tue, 27 Oct 2026 15:31:46 +0000
+Subject: [PATCH 1/5] Let an overlay window take input while the menu is closed
+
+A mod's overlay that is open as its own window (not inside the F9 menu)
+can claim input for the frame it draws (Framework::Input()
+.ClaimOverlayInput). While any overlay claimed it last frame, window
+messages go to ImGui and SetMouseCaptured holds the game's DirectInput
+mouse back whenever ImGui wants the mouse, as with the menu open. That
+hold-back only engages once ImGui's capture flags are no longer forced
+off each frame, which the commit that stops window clicks reaching the
+game does. Claiming per frame means a window that stops drawing, or
+whose mod faults, gives input back by itself.
+---
+ DLL/Framework/InputCapture.hpp | 11 +++++++++++
+ DLL/Menu.cpp                   |  6 ++++++
+ DLL/Menu.hpp                   |  3 +++
+ DLL/dllmain.cpp                | 11 ++++++-----
+ 4 files changed, 26 insertions(+), 5 deletions(-)
+
+diff --git a/DLL/Framework/InputCapture.hpp b/DLL/Framework/InputCapture.hpp
+index 50be4c01..6f00595a 100644
+--- a/DLL/Framework/InputCapture.hpp
++++ b/DLL/Framework/InputCapture.hpp
+@@ -18,6 +18,15 @@ namespace Framework {
+ 		void SetMouseCaptured(bool captured) { mouseCaptured.store(captured, std::memory_order_relaxed); }
+ 		[[nodiscard]] bool IsMouseCaptured() const { return mouseCaptured.load(std::memory_order_relaxed); }
+ 
++		// An overlay that takes clicks and keys while the settings menu is closed (a mod's own window) claims input
++		// in each frame it draws itself. Claiming per frame means a window that stops drawing (closed, or its mod
++		// faulted) gives input back on its own. The host brackets the overlays with Begin/EndOverlayFrame on the
++		// render thread; the window procedure reads IsOverlayInputWanted.
++		void BeginOverlayFrame() { overlayClaimed.store(false, std::memory_order_relaxed); }
++		void ClaimOverlayInput() { overlayClaimed.store(true, std::memory_order_relaxed); }
++		void EndOverlayFrame() { overlayInputWanted.store(overlayClaimed.load(std::memory_order_relaxed), std::memory_order_relaxed); }
++		[[nodiscard]] bool IsOverlayInputWanted() const { return overlayInputWanted.load(std::memory_order_relaxed); }
++
+ 		// GetDeviceState. The keyboard and joysticks share the patched vtable, hence isMouse.
+ 		// Wheel is blanked too: scrolling a panel used to scroll the song list behind it.
+ 		bool FilterDeviceState(bool isMouse, uint32_t size, void* state) const {
+@@ -42,6 +51,8 @@ namespace Framework {
+ 
+ 	private:
+ 		std::atomic<bool> mouseCaptured{ false };
++		std::atomic<bool> overlayClaimed{ false };
++		std::atomic<bool> overlayInputWanted{ false };
+ 	};
+ 
+ 	inline InputCapture& Input() {
+diff --git a/DLL/Menu.cpp b/DLL/Menu.cpp
+index f92227ed..c66caa77 100644
+--- a/DLL/Menu.cpp
++++ b/DLL/Menu.cpp
+@@ -23,6 +23,10 @@ namespace Menu {
+ 		return (uint32_t)_ReturnAddress() > Offsets::baseEnd.Get();
+ 	}
+ 
++	bool InputWanted() {
++		return menuEnabled || Framework::Input().IsOverlayInputWanted();
++	}
++
+ 	namespace {
+ 		bool g_showModStatus = false;   // Session-only; the diagnostics view is opt-in per launch.
+ 
+@@ -304,11 +308,13 @@ namespace Menu {
+ 
+ 		const auto entries = Framework::Menus().GetEntries();
+ 
++		Framework::Input().BeginOverlayFrame();
+ 		for (const auto& entry : entries) {
+ 			if (!entry.overlay || !entry.drawFn) continue;
+ 
+ 			RunGuarded(entry.owner, entry.id, "overlay", entry.drawFn);
+ 		}
++		Framework::Input().EndOverlayFrame();
+ 
+ 		if (Menu::menuEnabled) {
+ 
+diff --git a/DLL/Menu.hpp b/DLL/Menu.hpp
+index d3ae55ac..94647e76 100644
+--- a/DLL/Menu.hpp
++++ b/DLL/Menu.hpp
+@@ -12,4 +12,7 @@ namespace Menu
+ 	void Init(IDirect3DDevice9* pDevice, LONG_PTR WndProc);
+ 	void RenderImGuiMenu();
+ 	bool IsOverlayCall();
++	// The settings menu is open, or an overlay window claimed input last frame (Framework::Input()): window messages
++	// go to ImGui and the game's mouse is held back.
++	bool InputWanted();
+ }
+diff --git a/DLL/dllmain.cpp b/DLL/dllmain.cpp
+index 68f8dd81..48fd2301 100644
+--- a/DLL/dllmain.cpp
++++ b/DLL/dllmain.cpp
+@@ -68,12 +68,13 @@ const bool ensureForcedTopMode = false;
+ /// <param name="lParam"> - Data Sent</param>
+ /// <returns>Verification that message was sent.</returns>
+ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM keyPressed, LPARAM lParam) {
+-	const bool menuEnabled = Menu::menuEnabled;
++	// The menu is open, or an overlay window claimed input last frame.
++	const bool inputWanted = Menu::InputWanted();
+ 	const bool calibrationVisible = CalibrationMod::OverlayVisible();
+-	if (menuEnabled && ImGui_ImplWin32_WndProcHandler(hWnd, msg, keyPressed, lParam))
++	if (inputWanted && ImGui_ImplWin32_WndProcHandler(hWnd, msg, keyPressed, lParam))
+ 		return true;
+ 
+-	if (!menuEnabled) {
++	if (!inputWanted) {
+ 		bool sendToImGui = false;
+ 		switch (msg) {
+ 			case WM_MOUSEMOVE:
+@@ -107,7 +108,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM keyPressed, LPARAM lParam) {
+ 
+ 	// Typing into a text field or nudging a slider mustn't also fire mod hotkeys. Not io.WantCaptureKeyboard:
+ 	// with keyboard nav on it's true whenever the menu has focus, which would eat the key that closes it.
+-	if (Menu::menuEnabled && Menu::ImGuiInit && ImGui::IsAnyItemActive()) {
++	if (Menu::InputWanted() && Menu::ImGuiInit && ImGui::IsAnyItemActive()) {
+ 		switch (msg) {
+ 			case WM_KEYDOWN:
+ 			case WM_KEYUP:
+@@ -212,7 +213,7 @@ HRESULT APIENTRY D3DHooks::Hook_EndScene(IDirect3DDevice9* pDevice) {
+ 	Framework::Draw().RunFrame(pDevice); // Before the ImGui frame, so a mod's HUD layout change lands this frame.
+ 	Menu::Init(pDevice, (LONG_PTR)WndProc);
+ 	Menu::RenderImGuiMenu();
+-	Framework::Input().SetMouseCaptured((Menu::menuEnabled || CalibrationMod::OverlayVisible())
++	Framework::Input().SetMouseCaptured((Menu::InputWanted() || CalibrationMod::OverlayVisible())
+ 		&& ImGui::GetIO().WantCaptureMouse);
+ 	D3D::LoadTextures(pDevice);
+ 	D3DHooks::CheckRecreateTextures(pDevice);

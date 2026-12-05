@@ -1,0 +1,31 @@
+Rocksmith Audio Bridge FretNet models
+Copyright (c) 2026 Cheesewizard. All rights reserved.
+
+This licence covers the trained machine-learning models Rocksmith Audio Bridge uses for Note by Note's string and fret
+detection: the guitar model and the bass model, in any form, including the files embedded (encrypted) in the
+RocksmithAudioBridge.Helper program files and any copy decrypted from them. It does not cover the program's source code, which is
+under the MIT License in LICENSE, or the third-party works listed in THIRD-PARTY-NOTICES.txt. The MIT License does not
+apply to the models.
+
+You may use the models only as part of Rocksmith Audio Bridge, unmodified, as the author distributes it.
+
+You may not, without the author's written permission:
+  - extract, decrypt, copy or save the models, or any part of them, outside Rocksmith Audio Bridge;
+  - redistribute, sell, sublicense or publish the models or any part of them;
+  - modify, convert, fine-tune or quantize the models, or make works derived from them;
+  - use the models, or outputs generated with them, to train, distil or evaluate other models;
+  - use the models in any other software or service;
+  - remove or work around the encryption that protects them.
+
+This licence applies to the models as distributed with the first release that includes this file and every release
+after it. It does not change the terms of copies distributed before then.
+
+The models were trained by the author. The guitar model is built on the FretNet architecture (Cwitkowitz, Hirvonen and
+Klapuri, ICASSP 2023) and trained on GuitarSet (Xi, Bittner, Pauwels, Ye and Bello, ISMIR 2018), licensed under CC BY 4.0;
+see THIRD-PARTY-NOTICES.txt. Those works keep their own licences, and nothing here restricts what their licences allow
+for them.
+
+THE MODELS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. IN NO EVENT SHALL THE AUTHOR BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE MODELS OR THEIR USE.
+
+Permission requests: cheesewizard.dev@outlook.com

@@ -5,48 +5,51 @@
        moved here. Installed as <game>\RSMods\AudioBridge\RocksmithAudioBridge.Helper.exe with tools\ next to it. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net472</TargetFramework>
+    <!-- .NET 10, as upstream's GUI.Core: its PSARC library (Deps\Rocksmith2014.PSARC.dll) targets nothing older. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
     <!-- rswindowcapture.dll is 64-bit. -->
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>RocksmithAudioBridge.Helper</AssemblyName>
     <RootNamespace>RocksmithAudioBridge.Helper</RootNamespace>
-    <!-- The 4.x WinForms app compiles some of these files too, so they stay at its language version. -->
     <LangVersion>7.3</LangVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Product>Rocksmith Audio Bridge</Product>
   </PropertyGroup>
 
+  <!-- Song archives (Speaker Mode's WEMs, the Tone designer's song index) are read with DLC Builder's PSARC library, the one
+       upstream's GUI.Core moved to when it dropped Rocksmith2014PsarcLib. It is F#, so FSharp.Core comes with it. -->
   <ItemGroup>
-    <Reference Include="Rocksmith2014PsarcLib">
-      <HintPath>..\External\RSMods\RuntimeAssets\Rocksmith2014PsarcLib.dll</HintPath>
-    </Reference>
+    <Reference Include="Rocksmith2014.PSARC"><HintPath>..\External\RSMods\Deps\Rocksmith2014.PSARC.dll</HintPath></Reference>
+    <PackageReference Include="FSharp.Core" Version="10.1.401" />
+    <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="3.0.1" />
+    <!-- Speaker Mode's Ogg to WAV step (SpeakerMode/OggWaveDecoder.cs), the version upstream's GUI.Core uses. -->
+    <PackageReference Include="NVorbis" Version="0.10.5" />
   </ItemGroup>
 
-  <!-- The Tone designer's jobs (ToneDesigner\): song index, backups, .rabsong song tone sets. Newtonsoft.Json 13 (not the
-       4.x app's 12.0.3): .rabsong files are shared between players, and 13 caps JSON nesting (GHSA-5crp-9r3c-p9vr). The
-       helper runs from its own folder, so its copy never meets the 4.x app's. -->
+  <!-- The Tone designer's jobs (ToneDesigner\): song index, backups, .rabsong song tone sets. Newtonsoft.Json 13:
+       .rabsong files are shared between players, and 13 caps JSON nesting (GHSA-5crp-9r3c-p9vr). -->
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <Reference Include="System.IO.Compression" />
-    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
-  <!-- Note by Note's ML service (NoteByNote\MlServiceHost.cs, the ml-service command). The ML sources compile straight into
-       this exe instead of a ProjectReference to RSModsPlus\RSModsPlus.csproj: that library is an old-style project with a
-       PackageReference, which `dotnet build` (no Microsoft.NuGet.targets) cannot compile, and converting it to SDK style
-       breaks the 4.x app's build in VS 2022 here (no .NET SDK resolver installed). Mirror any change to the library's
-       items here: sources (wildcard), CqtBasis.bin, both FretNet models (same logical names, EmbeddedModel.cs reads them
-       from its own assembly), ONNX Runtime, soxr.dll. -->
+  <!-- Note by Note's ML service (NoteByNote\MlServiceHost.cs, the ml-service command). The helper is the only thing that
+       builds the ML sources in RSModsPlus\MachineLearning: they compile straight into this exe with CqtBasis.bin, both
+       FretNet models (encrypted; EmbeddedModel.cs reads them from its own assembly), ONNX Runtime and soxr.dll. -->
   <PropertyGroup>
     <MlModelPath Condition="'$(MlModelPath)' == '' And '$(RSMODSPLUS_TOOLS_DIR)' != ''">$(RSMODSPLUS_TOOLS_DIR)\ml-training\models\fretnet_guitarset.onnx</MlModelPath>
     <MlBassModelPath Condition="'$(MlBassModelPath)' == '' And '$(RSMODSPLUS_TOOLS_DIR)' != ''">$(RSMODSPLUS_TOOLS_DIR)\ml-training\models\fretnet_bass_scale.onnx</MlBassModelPath>
+    <!-- The models go into the exe encrypted, with a key made for each build (EncryptModels.ps1, EmbeddedModel.cs). -->
+    <!-- One folder per configuration and runtime, so a Debug build and a Release publish never mix one run's encrypted
+         models with another run's key. -->
+    <EncryptedModelDirectory>$(BaseIntermediateOutputPath)models\$(Configuration)\$(RuntimeIdentifier)\</EncryptedModelDirectory>
+    <DefineConstants>$(DefineConstants);ENCRYPTED_MODELS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\RSModsPlus\MachineLearning\*.cs" Link="MachineLearning\%(Filename)%(Extension)" />
-    <Reference Include="System.Numerics" />
     <EmbeddedResource Include="..\RSModsPlus\MachineLearning\CqtBasis.bin" LogicalName="RSModsPlus.MachineLearning.CqtBasis.bin" Link="MachineLearning\CqtBasis.bin" />
-    <EmbeddedResource Include="$(MlModelPath)" LogicalName="RSModsPlus.MachineLearning.FretNet.onnx" />
-    <EmbeddedResource Include="$(MlBassModelPath)" LogicalName="RSModsPlus.MachineLearning.FretNetBass.onnx" />
+    <EmbeddedResource Include="$(EncryptedModelDirectory)FretNet.onnx.bin" LogicalName="RSModsPlus.MachineLearning.FretNet.onnx" />
+    <EmbeddedResource Include="$(EncryptedModelDirectory)FretNetBass.onnx.bin" LogicalName="RSModsPlus.MachineLearning.FretNetBass.onnx" />
+    <Compile Include="$(EncryptedModelDirectory)ModelKey.g.cs" Link="MachineLearning\ModelKey.g.cs" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.24.4" />
     <None Include="..\RSModsPlus\Native\bin\soxr.dll" Link="soxr.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\RSModsPlus\Native\soxr\COPYING.LGPL" Link="ThirdParty\soxr\COPYING.LGPL" CopyToOutputDirectory="PreserveNewest" />
@@ -59,17 +62,34 @@
     <Error Condition="!Exists('$(MlModelPath)')" Text="FretNet model missing. Set RSMODSPLUS_TOOLS_DIR to the folder that holds ml-training\models, or pass /p:MlModelPath=absolute-path." />
     <Error Condition="!Exists('$(MlBassModelPath)')" Text="Bass FretNet model missing. Set RSMODSPLUS_TOOLS_DIR to the folder that holds ml-training\models, or pass /p:MlBassModelPath=absolute-path." />
   </Target>
+  <!-- Records which model files the encryption used (path and date), so pointing the build at a different model, even an
+       older one, encrypts again instead of reusing the previous run's files. -->
+  <Target Name="RecordMlModelInputs" AfterTargets="ValidateMlModel" BeforeTargets="EncryptMlModels">
+    <MakeDir Directories="$(EncryptedModelDirectory)" />
+    <WriteLinesToFile File="$(EncryptedModelDirectory)inputs.txt" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="$(MlModelPath)|$([System.IO.File]::GetLastWriteTime('$(MlModelPath)').Ticks);$(MlBassModelPath)|$([System.IO.File]::GetLastWriteTime('$(MlBassModelPath)').Ticks)" />
+  </Target>
+  <Target Name="EncryptMlModels" AfterTargets="ValidateMlModel" BeforeTargets="PrepareForBuild"
+          Inputs="$(MlModelPath);$(MlBassModelPath);$(EncryptedModelDirectory)inputs.txt;$(MSBuildProjectDirectory)\EncryptModels.ps1"
+          Outputs="$(EncryptedModelDirectory)FretNet.onnx.bin;$(EncryptedModelDirectory)FretNetBass.onnx.bin;$(EncryptedModelDirectory)ModelKey.g.cs">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\EncryptModels.ps1&quot; -GuitarModel &quot;$(MlModelPath)&quot; -BassModel &quot;$(MlBassModelPath)&quot; -OutputDirectory &quot;$(EncryptedModelDirectory.TrimEnd('\'))&quot;" />
+  </Target>
 
-  <!-- Speaker Mode's decoder chain: Wwise WEM -> Ogg -> repaired Ogg -> 16-bit WAV. -->
+  <!-- Speaker Mode's decoder chain: Wwise WEM -> Ogg (ww2ogg) -> repaired Ogg (revorb) -> 16-bit WAV (NVorbis, in
+       process). Upstream dropped these tools from its RuntimeAssets (it only encodes to WEM now), so they live here: the
+       same files as its last copy. -->
   <ItemGroup>
-    <None Include="..\External\RSMods\RuntimeAssets\tools\ww2ogg.exe" Link="tools\ww2ogg.exe" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\External\RSMods\RuntimeAssets\tools\revorb.exe" Link="tools\revorb.exe" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\External\RSMods\RuntimeAssets\tools\oggdec.exe" Link="tools\oggdec.exe" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\External\RSMods\RuntimeAssets\tools\packed_codebooks_aoTuV_603.bin" Link="tools\packed_codebooks_aoTuV_603.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="tools\ww2ogg.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="tools\revorb.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="tools\packed_codebooks_aoTuV_603.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ThirdParty\ww2ogg\COPYING" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ThirdParty\revorb\LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ThirdParty\NVorbis\LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The FretNet models' own terms (all rights reserved), beside the exe that carries them. -->
+    <None Include="..\MODEL-LICENSE.txt" Link="MODEL-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- The video take's Windows Graphics Capture recorder and muxer (Native/WindowCapture, CMake). The 4.x WinForms app
-       builds the same library into the same folder for its bundled runtime. -->
+  <!-- The video take's Windows Graphics Capture recorder and muxer (Native/WindowCapture, CMake). -->
   <Target Name="BuildWindowCapture" BeforeTargets="PrepareForBuild">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\BuildWindowCapture.ps1&quot; -OutputDirectory &quot;$(MSBuildProjectDirectory)\Native\bin&quot;" />
   </Target>

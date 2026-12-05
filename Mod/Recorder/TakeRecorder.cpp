@@ -2,6 +2,7 @@
 #include "TakeRecorder.hpp"
 #include "../AudioBridge/Engine/AudioBridgeEngine.hpp"
 #include "../Core/HelperExe.hpp"
+#include "../Core/AudioBridgeIni.hpp"
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -225,32 +226,29 @@ namespace Audio::Takes
 
 	bool PreferVideo()
 	{
-		wchar_t value[16]{};
-		GetPrivateProfileStringW(L"Audio Bridge", L"CaptureMode", L"Video", value, 16, SettingsFile().c_str());
-		return _wcsicmp(value, L"Audio") != 0;
+		const std::wstring value = AudioBridge::Ini::Read(L"Audio Bridge", L"CaptureMode", L"Video");
+		return _wcsicmp(value.c_str(), L"Audio") != 0;
 	}
 
 	void SetPreferVideo(bool video)
 	{
-		WritePrivateProfileStringW(L"Audio Bridge", L"CaptureMode", video ? L"Video" : L"Audio", SettingsFile().c_str());
+		AudioBridge::Ini::Save(L"Audio Bridge", L"CaptureMode", video ? L"Video" : L"Audio", "Capture mode");
 	}
 
 	// Read by the video helper (GUI/Features/VideoRecorder/WindowCaptureRecorder.cs) when a take starts; the presets themselves
 	// live in GUI/Native/WindowCapture (Quality).
 	int VideoQuality()
 	{
-		wchar_t value[16]{};
-		GetPrivateProfileStringW(L"Audio Bridge", L"VideoQuality", L"High", value, 16, SettingsFile().c_str());
-		if (_wcsicmp(value, L"Standard") == 0) return 1;
-		if (_wcsicmp(value, L"Small") == 0) return 2;
+		const std::wstring value = AudioBridge::Ini::Read(L"Audio Bridge", L"VideoQuality", L"High");
+		if (_wcsicmp(value.c_str(), L"Standard") == 0) return 1;
+		if (_wcsicmp(value.c_str(), L"Small") == 0) return 2;
 		return 0;
 	}
 
 	void SetVideoQuality(int quality)
 	{
 		static const wchar_t* const names[] = { L"High", L"Standard", L"Small" };
-		WritePrivateProfileStringW(L"Audio Bridge", L"VideoQuality", names[quality >= 0 && quality <= 2 ? quality : 0],
-			SettingsFile().c_str());
+		AudioBridge::Ini::Save(L"Audio Bridge", L"VideoQuality", names[quality >= 0 && quality <= 2 ? quality : 0], "Video quality");
 	}
 
 	std::wstring Folder()

@@ -1,4 +1,4 @@
-using Rocksmith2014PsarcLib.Psarc;
+using Rocksmith2014.PSARC;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -13,7 +13,7 @@ namespace RocksmithAudioBridge.Helper
 	{
 		private const string COMMAND = "--speaker-cache-extract";
 
-		// toolsDirectory holds ww2ogg.exe, revorb.exe, oggdec.exe and packed_codebooks_aoTuV_603.bin.
+		// toolsDirectory holds ww2ogg.exe, revorb.exe and packed_codebooks_aoTuV_603.bin.
 		public static bool TryRun(string[] arguments, string toolsDirectory, out int exitCode)
 		{
 			exitCode = 0;
@@ -82,11 +82,11 @@ namespace RocksmithAudioBridge.Helper
 			try
 			{
 				uint wwiseFrameCount;
-				using (var archive = new PsarcFile(source.ArchivePath))
+				using (var archive = PSARC.OpenFile(source.ArchivePath))
+				using (var wemEntry = archive.GetEntryStream(source.WemEntryPath).GetAwaiter().GetResult())
 				using (var wemOutput = File.Create(wemPath))
 				{
-					var wemEntry = archive.TOC.Entries.Single(entry => entry.Path == source.WemEntryPath);
-					archive.InflateEntry(wemEntry, wemOutput);
+					wemEntry.CopyTo(wemOutput);
 				}
 				wwiseFrameCount = ReadWwiseFrameCount(wemPath);
 
@@ -104,9 +104,7 @@ namespace RocksmithAudioBridge.Helper
 				RunTool(
 					Path.Combine(toolsDirectory, "revorb.exe"),
 					$"\"{oggPath}\" \"{repairedOggPath}\"");
-				RunTool(
-					Path.Combine(toolsDirectory, "oggdec.exe"),
-					$"-Q -b 16 -e 0 -s 1 -o \"{temporaryWavePath}\" \"{repairedOggPath}\"");
+				OggWaveDecoder.Decode(repairedOggPath, temporaryWavePath);
 				TrimWaveToFrames(temporaryWavePath, wwiseFrameCount);
 
 				CopyOver(temporaryWavePath, wavePath);
@@ -291,7 +289,10 @@ namespace RocksmithAudioBridge.Helper
 					throw new InvalidDataException("Decoded Speaker Mode WAV has incomplete chunks.");
 				}
 
-				var expectedDataSize = checked(frameCount * channels * bitsPerSample / 8);
+				// Bytes per frame first, in 64 bits: frames x channels x bits overflows 32 bits for a song past ~46 minutes.
+				var expectedBytes = (long)frameCount * (channels * bitsPerSample / 8);
+				if (expectedBytes > uint.MaxValue - 36) throw new InvalidDataException("Speaker Mode audio is too long for a WAV file.");
+				var expectedDataSize = (uint)expectedBytes;
 				if (decodedDataSize < expectedDataSize)
 				{
 					throw new InvalidDataException(
@@ -319,10 +320,10 @@ namespace RocksmithAudioBridge.Helper
 
 			foreach (var archivePath in archivePaths)
 			{
-				using (var archive = new PsarcFile(archivePath))
+				using (var archive = PSARC.OpenFile(archivePath))
 				{
-					var bankEntry = archive.TOC.Entries.FirstOrDefault(entry =>
-						PsarcEntryPath.TryGetFileName(entry.Path, out string entryFileName)
+					var bankEntry = archive.Manifest.FirstOrDefault(entry =>
+						PsarcEntryPath.TryGetFileName(entry, out string entryFileName)
 						&& string.Equals(
 							entryFileName,
 							bankName,
@@ -333,15 +334,16 @@ namespace RocksmithAudioBridge.Helper
 					}
 
 					byte[] bankBytes;
+					using (var bankEntryStream = archive.GetEntryStream(bankEntry).GetAwaiter().GetResult())
 					using (var bankStream = new MemoryStream())
 					{
-						archive.InflateEntry(bankEntry, bankStream);
+						bankEntryStream.CopyTo(bankStream);
 						bankBytes = bankStream.ToArray();
 					}
 
-					var matchingWems = archive.TOC.Entries.Where(entry =>
+					var matchingWems = archive.Manifest.Where(entry =>
 					{
-						if (!PsarcEntryPath.TryGetWemMediaId(entry.Path, out uint mediaId))
+						if (!PsarcEntryPath.TryGetWemMediaId(entry, out uint mediaId))
 						{
 							return false;
 						}
@@ -411,13 +413,14 @@ namespace RocksmithAudioBridge.Helper
 					throw new InvalidOperationException($"Could not start {Path.GetFileName(executablePath)}.");
 				}
 
+				// Both streams at once: reading one to the end while the tool blocks on a full pipe of the other would hang.
+				var standardError = process.StandardError.ReadToEndAsync();
 				var standardOutput = process.StandardOutput.ReadToEnd();
-				var standardError = process.StandardError.ReadToEnd();
 				process.WaitForExit();
 				if (process.ExitCode != 0)
 				{
 					throw new InvalidOperationException(
-						$"{Path.GetFileName(executablePath)} failed with exit code {process.ExitCode}. {standardOutput} {standardError}");
+						$"{Path.GetFileName(executablePath)} failed with exit code {process.ExitCode}. {standardOutput} {standardError.Result}");
 				}
 			}
 		}
@@ -441,10 +444,10 @@ namespace RocksmithAudioBridge.Helper
 		public string ArchivePath { get; }
 		public string WemEntryPath { get; }
 
-		public SpeakerCacheSource(string archivePath, PsarcTOCEntry wemEntry)
+		public SpeakerCacheSource(string archivePath, string wemEntryPath)
 		{
 			ArchivePath = Path.GetFullPath(archivePath);
-			WemEntryPath = wemEntry.Path;
+			WemEntryPath = wemEntryPath;
 		}
 	}
 }

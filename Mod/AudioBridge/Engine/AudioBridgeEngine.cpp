@@ -19,6 +19,8 @@
 #include "../Input/RocksmithGate.hpp"
 #include "Mods/Enumeration.hpp"
 #include "SettingEdits.hpp"
+#include "../../Core/AudioBridgeIni.hpp"
+#include "../../Core/Text.hpp"
 #include "../../NoteByNote/NoteByNoteSettings.hpp"
 #include <iomanip>
 #include <vector>
@@ -70,29 +72,18 @@ namespace Audio::SharedOutput
 			return event;
 		}
 
-		HRESULT PersistCustomSetting(const char* name, long value)
+		// Queued through SettingEdits (AudioBridgeIni.hpp), which saves in the background and reports a failed save in the
+		// in-game status line, so there is no result to hand back.
+		void PersistCustomSetting(const char* name, long value)
 		{
-			if (previewOnly) return S_OK;
-			char executablePath[MAX_PATH]{};
-			if (!GetModuleFileNameA(nullptr, executablePath, MAX_PATH))
-				return HRESULT_FROM_WIN32(GetLastError());
-			const auto iniPath = (std::filesystem::path(executablePath).parent_path() / "RSMods.ini").string();
-			const std::string text = std::to_string(value);
-			if (!WritePrivateProfileStringA("Mod Settings", name, text.c_str(), iniPath.c_str()))
-				return HRESULT_FROM_WIN32(GetLastError());
-			return S_OK;
+			if (previewOnly) return;
+			AudioBridge::Ini::Save(L"Mod Settings", AudioBridge::Text::Wide(name), std::to_wstring(value), name);
 		}
 
-		HRESULT PersistStringSetting(const char* section, const char* name, const char* value)
+		void PersistStringSetting(const char* section, const char* name, const char* value)
 		{
-			if (previewOnly) return S_OK;
-			char executablePath[MAX_PATH]{};
-			if (!GetModuleFileNameA(nullptr, executablePath, MAX_PATH))
-				return HRESULT_FROM_WIN32(GetLastError());
-			const auto iniPath = (std::filesystem::path(executablePath).parent_path() / "RSMods.ini").string();
-			if (!WritePrivateProfileStringA(section, name, value, iniPath.c_str()))
-				return HRESULT_FROM_WIN32(GetLastError());
-			return S_OK;
+			if (previewOnly) return;
+			AudioBridge::Ini::Save(AudioBridge::Text::Wide(section), AudioBridge::Text::Wide(name), AudioBridge::Text::Wide(value), name);
 		}
 
 		// Latency round-trip result, shared by both control handlers (a class member would not be visible to
@@ -129,7 +120,8 @@ namespace Audio::SharedOutput
 		// A per-device buffer (the old routing window, or a hand edit) wins; otherwise the one global setting,
 		// [Audio Bridge] OutputPeriodFrames (once set on the GUI tab; the overlay Device buffer card
 		// is the control now, saving per device). 0 = Automatic (OutputBackend::AutomaticPeriod).
-		const UINT32 perDevice = GetPrivateProfileIntW((L"Audio Bridge Output Buffer " + endpointId).c_str(), L"PeriodFrames", 0, path.c_str());
+		const std::wstring saved = AudioBridge::Ini::Read(L"Audio Bridge Output Buffer " + endpointId, L"PeriodFrames", L"0");
+		const UINT32 perDevice = static_cast<UINT32>(wcstoul(saved.c_str(), nullptr, 10));
 		return perDevice ? perDevice : GetPrivateProfileIntW(L"Audio Bridge", L"OutputPeriodFrames", 0, path.c_str());
 	}
 
@@ -264,7 +256,8 @@ namespace Audio::SharedOutput
 			else
 			{
 				AudioBridge::Input::SharedConditioner().SetInputGainDb(static_cast<float>(integer) / 10.0f);
-				response.result = PersistCustomSetting("AsioInputGain", integer);
+				PersistCustomSetting("AsioInputGain", integer);
+				response.result = S_OK;
 			}
 			return true;
 		case 16:
@@ -294,11 +287,11 @@ namespace Audio::SharedOutput
 				// saved guard is applied once the ASIO proxy comes up.
 				const long ceilingTenths = ceiling > 0.0 ? std::lround(200.0 * std::log10(ceiling)) : -60;
 				const long targetTenths = target > 0.0 ? std::lround(200.0 * std::log10(target)) : -200;
-				HRESULT persist = PersistCustomSetting("AudioBridgeLimiter", limOn);
-				if (SUCCEEDED(persist)) persist = PersistCustomSetting("AudioBridgeLimiterLevel", ceilingTenths);
-				if (SUCCEEDED(persist)) persist = PersistCustomSetting("AudioBridgeLoudnessMatch", agcOn);
-				if (SUCCEEDED(persist)) persist = PersistCustomSetting("AudioBridgeLoudnessTarget", targetTenths);
-				response.result = FAILED(guard) ? guard : persist;
+				PersistCustomSetting("AudioBridgeLimiter", limOn);
+				PersistCustomSetting("AudioBridgeLimiterLevel", ceilingTenths);
+				PersistCustomSetting("AudioBridgeLoudnessMatch", agcOn);
+				PersistCustomSetting("AudioBridgeLoudnessTarget", targetTenths);
+				response.result = guard;
 			}
 			return true;
 		}
@@ -325,9 +318,11 @@ namespace Audio::SharedOutput
 				if (ToneGates::Apply(gate, !previewOnly)) response.result = S_OK;
 				else
 				{
-					response.result = PersistCustomSetting("NoiseGateThreshold", integer);
+					PersistCustomSetting("NoiseGateThreshold", integer);
+					response.result = S_OK;
 					// Remembered while the pedal is off, so switching it back on returns to the same threshold.
-					if (SUCCEEDED(response.result) && integer < 0) response.result = PersistCustomSetting("NoiseGateLastThreshold", integer);
+					if (integer < 0)
+						PersistCustomSetting("NoiseGateLastThreshold", integer);
 				}
 			}
 			return true;
@@ -350,9 +345,10 @@ namespace Audio::SharedOutput
 			ToneGates::Gate gate = ToneGates::Current().gate;   // the playing tone's gate or the global one (op 19)
 			gate.decayMs = decay; gate.reductionDb = reduction; gate.attackTenths = attackTenths;
 			if (ToneGates::Apply(gate, !previewOnly)) { response.result = S_OK; return true; }
-			response.result = PersistCustomSetting("NoiseGateDecay", decay);
-			if (SUCCEEDED(response.result)) response.result = PersistCustomSetting("NoiseGateReduction", reduction);
-			if (SUCCEEDED(response.result)) response.result = PersistCustomSetting("NoiseGateAttack", attackTenths);
+			PersistCustomSetting("NoiseGateDecay", decay);
+			PersistCustomSetting("NoiseGateReduction", reduction);
+			PersistCustomSetting("NoiseGateAttack", attackTenths);
+			response.result = S_OK;
 			return true;
 		}
 		case 20:
@@ -361,7 +357,8 @@ namespace Audio::SharedOutput
 			else
 			{
 				AudioBridge::Input::SharedConditioner().SetCompressorStrength(static_cast<float>(integer) / 100.0f);
-				response.result = PersistCustomSetting("CompressorStrength", integer);
+				PersistCustomSetting("CompressorStrength", integer);
+				response.result = S_OK;
 			}
 			return true;
 		case 23:
@@ -377,8 +374,9 @@ namespace Audio::SharedOutput
 			if (thresholdEnd == end + 1 || (*thresholdEnd != 0 && *thresholdEnd != L'\n')
 				|| tenths < -1000 || tenths > 100) { response.result = E_INVALIDARG; return true; }
 			RocksmithGate::SetOverride(on != 0, static_cast<float>(tenths) / 10.0f);
-			response.result = PersistCustomSetting("RocksmithGateThreshold", tenths);
-			if (SUCCEEDED(response.result)) response.result = PersistCustomSetting("RocksmithGateOverride", on);
+			PersistCustomSetting("RocksmithGateThreshold", tenths);
+			PersistCustomSetting("RocksmithGateOverride", on);
+			response.result = S_OK;
 			return true;
 		}
 		case 25:
@@ -416,7 +414,8 @@ namespace Audio::SharedOutput
 			else
 			{
 				PersistentInput::SetCableForPlayerTwoEnabled(enabled != 0);
-				response.result = PersistStringSetting("Mod Settings", "CableForPlayerTwo", enabled != 0 ? "on" : "off");
+				PersistStringSetting("Mod Settings", "CableForPlayerTwo", enabled != 0 ? "on" : "off");
+				response.result = S_OK;
 			}
 			return true;
 		}
@@ -428,11 +427,8 @@ namespace Audio::SharedOutput
 			else
 			{
 				CableInput::SetOverlayEnabled(enabled != 0);
-				char executablePath[MAX_PATH]{};
-				GetModuleFileNameA(nullptr, executablePath, MAX_PATH);
-				const auto iniPath = (std::filesystem::path(executablePath).parent_path() / "RSMods.ini").string();
-				if (!WritePrivateProfileStringA("Mod Settings", "AudioDiagnosticsOverlay", enabled != 0 ? "on" : "off", iniPath.c_str())) response.result = HRESULT_FROM_WIN32(GetLastError());
-				else response.result = S_OK;
+				PersistStringSetting("Mod Settings", "AudioDiagnosticsOverlay", enabled != 0 ? "on" : "off");
+				response.result = S_OK;
 			}
 			return true;
 		}
@@ -622,10 +618,7 @@ namespace Audio::SharedOutput
 				if (SUCCEEDED(response.result))
 				{
 					RememberPickedOutput(request.value);
-					wchar_t executable[MAX_PATH]{};
-					GetModuleFileNameW(nullptr, executable, MAX_PATH);
-					WritePrivateProfileStringW(L"Audio Bridge", L"OutputDevice", request.value,
-						(std::filesystem::path(executable).parent_path() / L"RSMods.ini").c_str());
+					AudioBridge::Ini::Save(L"Audio Bridge", L"OutputDevice", request.value, "Output device");
 				}
 			}
 			else if (request.operation == 6)
@@ -896,17 +889,14 @@ namespace Audio::SharedOutput
 	private:
 		void ConfigureSavedOutputGuard()
 		{
-			wchar_t executable[MAX_PATH]{};
-			GetModuleFileNameW(nullptr, executable, MAX_PATH);
-			const auto settingsPath = std::filesystem::path(executable).parent_path() / L"RSMods.ini";
-			auto read = [&settingsPath](const wchar_t* key, long fallback)
+			// Ini::Read: op 16 may have saved these a moment ago, before the file has them.
+			auto read = [](const wchar_t* key, long fallback)
 			{
-				wchar_t value[32]{};
-				GetPrivateProfileStringW(L"Mod Settings", key, L"", value, 32, settingsPath.c_str());
-				if (!value[0]) return fallback;
+				const std::wstring value = AudioBridge::Ini::Read(L"Mod Settings", key, L"");
+				if (value.empty()) return fallback;
 				wchar_t* end = nullptr;
-				const long parsed = wcstol(value, &end, 10);
-				return end != value && *end == 0 ? parsed : fallback;
+				const long parsed = wcstol(value.c_str(), &end, 10);
+				return end != value.c_str() && *end == 0 ? parsed : fallback;
 			};
 			const bool limiterOn = read(L"AudioBridgeLimiter", 0) != 0;
 			const float ceiling = std::pow(10.0f, static_cast<float>(read(L"AudioBridgeLimiterLevel", -60)) / 200.0f);
@@ -1368,8 +1358,7 @@ namespace Audio::SharedOutput
 		wchar_t value[2048]{};
 		GetPrivateProfileStringW(L"Audio Bridge", L"InputDevice", L"", value, 2048, path.c_str());
 		configuration.inputDeviceId = value;
-		GetPrivateProfileStringW(L"Audio Bridge", L"OutputDevice", L"", value, 2048, path.c_str());
-		configuration.outputDeviceId = value;
+		configuration.outputDeviceId = AudioBridge::Ini::Read(L"Audio Bridge", L"OutputDevice", L"");
 		return configuration;
 	}
 
@@ -1451,24 +1440,15 @@ namespace Audio::SharedOutput
 	// forgotten, so it is used again next time it is present.
 	std::atomic<bool> g_lastOutputRestoreTried{ false };
 
-	std::wstring BridgeSettingsIni()
-	{
-		wchar_t executable[MAX_PATH]{};
-		GetModuleFileNameW(nullptr, executable, MAX_PATH);
-		return (std::filesystem::path(executable).parent_path() / L"RSMods.ini").wstring();
-	}
-
+	// An empty id (forgotten) is saved as "LastOutput=", which reads back as none.
 	void SaveLastOutput(const std::wstring& endpointId)
 	{
-		// An empty id deletes the key rather than writing "LastOutput=".
-		WritePrivateProfileStringW(L"Audio Bridge", L"LastOutput", endpointId.empty() ? nullptr : endpointId.c_str(), BridgeSettingsIni().c_str());
+		AudioBridge::Ini::Save(L"Audio Bridge", L"LastOutput", endpointId, "Last output device");
 	}
 
 	std::wstring ReadLastOutput()
 	{
-		wchar_t value[2048]{};
-		GetPrivateProfileStringW(L"Audio Bridge", L"LastOutput", L"", value, 2048, BridgeSettingsIni().c_str());
-		return value;
+		return AudioBridge::Ini::Read(L"Audio Bridge", L"LastOutput", L"");
 	}
 	// Route-source watchdog. On ASIO the routed mix is fed by the proxy's buffer callback; if the interface
 	// is unplugged that callback stops firing, so the route keeps a live WASAPI backend (green light) with no

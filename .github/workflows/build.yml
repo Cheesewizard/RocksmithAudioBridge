@@ -49,10 +49,10 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Set up .NET 8
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Set up MSBuild (VS 2022)
         uses: microsoft/setup-msbuild@v2
@@ -70,8 +70,10 @@ jobs:
         run: ./scripts/AcquireUsbDk.ps1
 
       # ---- upstream tests (before Mod/ is linked into DLL/ExternalMods: the framework tests refuse external mods) ----
-      - name: Upstream mod framework tests
-        run: ./External/RSMods/DLL/Framework/Tests/BuildAndRun.ps1
+      - name: Upstream mod framework tests, with our framework patches (External/patches) applied
+        run: |
+          ./Mod/Build-ModDll.ps1 -PatchOnly
+          ./External/RSMods/DLL/Framework/Tests/BuildAndRun.ps1
 
       - name: Upstream GUI.Core tests
         run: dotnet test External/RSMods/GUI.Core.Tests/GUI.Core.Tests.csproj -c Release
@@ -99,7 +101,7 @@ jobs:
       - name: Validate mods.manifest.json (parses with upstream's ManifestService; keys, ini, types; our mods present)
         run: |
           dotnet build InstallerNext/InstallerNext.Cli/InstallerNext.Cli.csproj -c Release
-          ./InstallerNext/InstallerNext.Cli/bin/Release/net8.0-windows/RocksmithAudioBridge.Setup.Cli.exe --validate-manifest build/mod/mods.manifest.json
+          ./InstallerNext/InstallerNext.Cli/bin/Release/net10.0-windows/RocksmithAudioBridge.Setup.Cli.exe --validate-manifest build/mod/mods.manifest.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Static ModRegistrar constructors run under rundll32 during the dump and must have no side effects: dump again
@@ -155,9 +157,10 @@ jobs:
           if (-not (Test-Path (Join-Path $tools 'ml-training/models/fretnet_guitarset.onnx'))) { throw 'models.zip must hold models/fretnet_guitarset.onnx and models/fretnet_bass_scale.onnx' }
           "RSMODSPLUS_TOOLS_DIR=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # Published where Package-Release.ps1 -SkipHelper looks for it (self-contained, as the packaging script does).
       - name: Helper exe (ONNX Runtime, soxr, WindowCapture)
         if: env.HAS_ML_MODELS == 'true'
-        run: dotnet build Helper/Helper.csproj -c Release
+        run: dotnet publish Helper/Helper.csproj -c Release -r win-x64 --self-contained true -p:DeployToGame=false -o build/release/helper-publish
 
       - name: WindowCapture only (the helper build includes it when it runs)
         if: env.HAS_ML_MODELS != 'true'

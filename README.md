@@ -382,4 +382,6 @@ by **Signalsmith Audio** does Speaker Mode's pitch shifting. Full third-party
 notices are in [NOTICE](NOTICE).
 
 Code written for this project is MIT licensed ([LICENSE](LICENSE)). RSMods code
-remains its authors' property.
+remains its authors' property. The trained Note by Note models are not covered by the
+MIT License: they are all rights reserved, for use only within Rocksmith Audio Bridge
+([MODEL-LICENSE.txt](MODEL-LICENSE.txt)).
