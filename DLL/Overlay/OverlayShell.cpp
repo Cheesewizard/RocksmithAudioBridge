@@ -4746,8 +4746,8 @@ namespace Overlay
 
 			struct Entry { const char* group; unsigned glyph; const char* label; Page page; };
 			static const Entry entries[] = {
-				{ "Practice", Glyph::MusicNote, "Note by Note", Page::NoteByNote },
-				{ nullptr, Glyph::Pedal, "Drop Pedal", Page::DropPedal },
+				{ "Practice", Glyph::Pedal, "Drop Pedal", Page::DropPedal },
+				{ nullptr, Glyph::MusicNote, "Note by Note", Page::NoteByNote },
 				{ "Audio", Glyph::Mixer, "Mixer", Page::Mixer },
 				{ nullptr, Glyph::Input, "Input", Page::Input },
 				{ nullptr, Glyph::Library, "Amp sim", Page::AmpSim },
