@@ -239,6 +239,8 @@ indicator shows while recording.
 
 ## Streaming with OBS
 
+<img src=".github/images/obs-rocksmith-game-mix-source.png" alt="Rocksmith Game Mix in the OBS Sources + menu, with its meter in the Audio Mixer" width="800">
+
 OBS Studio gets a source, **Rocksmith Game Mix**, with the game's audio. With an
 ASIO interface the game's sound never passes through Windows, so OBS's own audio
 capture hears nothing; this source fixes that, and it works with the Real Tone

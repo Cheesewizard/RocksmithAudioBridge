@@ -8,6 +8,9 @@ ASIO users need [RS_ASIO](https://github.com/mdias/rs_asio/releases) 0.6.1 or ne
 ## New
 
 ### OBS source for the game's audio
+
+<img src=".github/images/obs-rocksmith-game-mix-source.png" alt="Rocksmith Game Mix in the OBS Sources + menu, with its meter in the Audio Mixer" width="800">
+
 OBS Studio gets a new source, **Rocksmith Game Mix**, with Rocksmith's game audio. With an ASIO interface the game's sound never passes through Windows, so OBS's own audio capture hears nothing; this source fixes that, and it works with the Real Tone Cable too. In multiplayer it carries both players and the backing track.
 - The installer adds it when OBS 30 or later is installed. Close OBS before you run the installer. If you install OBS later, run the installer again.
 - In OBS, add **Rocksmith Game Mix** from the Sources **+** menu. It is silent while the game is closed and picks the game up when it starts.
