@@ -629,6 +629,17 @@ namespace
 		remote64 = Remote64::Resolve(name, dllPath, clsid);
 		return remote64;
 	}
+
+	// A target that is this bridge (under its current or former name, or any name whose class or DLL is ours) would
+	// load itself, which loads itself again until the game crashes. It can only ever wrap another ASIO driver.
+	bool IsBridgeItself(const std::wstring& name, const std::wstring& dllPath, const CLSID& clsid)
+	{
+		if (IsEqualCLSID(clsid, CLSID_RocksmithAudioBridge)) return true;
+		if (_wcsicmp(name.c_str(), L"Rocksmith Audio Bridge ASIO") == 0 || _wcsicmp(name.c_str(), L"Rocksmith Audio Bridge") == 0) return true;
+		const size_t slash = dllPath.find_last_of(L"\\/");
+		const std::wstring file = slash == std::wstring::npos ? dllPath : dllPath.substr(slash + 1);
+		return _wcsicmp(file.c_str(), L"RocksmithAudioBridgeAsio.dll") == 0 || _wcsicmp(file.c_str(), L"RocksmithAudioBridgeAsio64.dll") == 0;
+	}
 }
 
 class AsioProxyDriver : public IAsioDriver
@@ -1870,6 +1881,12 @@ private:
 		{
 			ProxyLog("LoadReal: no ASIO registry entry for '%ls'", targetDriver.c_str());
 			NoteBindFailure("it is not installed as an ASIO driver (reinstall its driver)");
+			return false;
+		}
+		if (IsBridgeItself(targetDriver, dllPath, clsid))
+		{
+			ProxyLog("LoadReal: '%ls' is the bridge itself; refusing (it can only wrap another ASIO driver)", targetDriver.c_str());
+			NoteBindFailure("it is the bridge itself: pick your audio interface instead");
 			return false;
 		}
 		if (remote64)

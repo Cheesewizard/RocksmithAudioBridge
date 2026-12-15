@@ -343,8 +343,13 @@ namespace RSMods.Audio
 				key.SetValue("InputTarget." + role, string.IsNullOrEmpty(realDriverName) ? "(output)" : realDriverName, RegistryValueKind.String);
 		}
 
+		/// <summary>Saves the interface the bridge wraps. The bridge itself (current or former ASIO name) is never saved:
+		/// as its own target it would load itself until the game crashes (the driver refuses it too, IsBridgeItself).</summary>
 		public static void SelectTarget(string realDriverName)
 		{
+			if (string.Equals(realDriverName, "Rocksmith Audio Bridge ASIO", StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(realDriverName, "Rocksmith Audio Bridge", StringComparison.OrdinalIgnoreCase))
+				return;
 			using (var key = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry32)
 				.CreateSubKey(TargetKey))
 				key.SetValue("Target", realDriverName ?? "", RegistryValueKind.String);
