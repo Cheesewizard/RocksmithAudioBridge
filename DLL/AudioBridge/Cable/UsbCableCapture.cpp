@@ -26,6 +26,12 @@ namespace Audio::PersistentInput
 		constexpr ULONG kPacketBytes = 100;
 		constexpr size_t kSlots = 32;
 		constexpr DWORD kStallMs = 2000;
+		// Failed packets: the first few are logged in full, then one line with a count every kFailureSummaryMs (a stuck
+		// cable fails every packet, 1000 a second, and once filled a 2 GB log in ten minutes). With no packet through for
+		// kFailedStreamMs the stream is treated as dead, the same as a stall, so the session reopens the cable.
+		constexpr unsigned kFailuresLoggedInFull = 5;
+		constexpr ULONGLONG kFailureSummaryMs = 5000;
+		constexpr ULONGLONG kFailedStreamMs = 1000;
 
 		struct Api
 		{
@@ -302,6 +308,8 @@ namespace Audio::PersistentInput
 	{
 		Api& api = GetApi(); DWORD taskIndex = 0; HANDLE task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex); if (task) AvSetMmThreadPriority(task, AVRT_PRIORITY_HIGH);
 		std::array<float, 64> samples{}; bool discontinuity = true;
+		ULONGLONG lastGood = GetTickCount64(), lastSummary = lastGood;
+		unsigned failuresLogged = 0; unsigned long long failuresUnlogged = 0, failuresInBurst = 0;
 		auto submit = [&](Slot& slot)
 		{
 			ResetEvent(slot.overlapped.hEvent);
@@ -335,11 +343,37 @@ namespace Audio::PersistentInput
 			Slot& slot = *slots[next]; DWORD transferred = 0; const bool completed = GetOverlappedResult(systemHandle, &slot.overlapped, &transferred, FALSE); slot.pending = false; const ULONG64 actual = slot.result.ActualLength;
 			if (!completed || slot.result.TransferResult != 0 || actual == 0 || actual > slot.data.size() || (actual & 1))
 			{
-				LOG_WARNING("(USB CABLE) UsbDk isochronous packet failed, Win32 error " << GetLastError() << ", USB status " << slot.result.TransferResult << std::endl);
+				const DWORD error = GetLastError();
+				const ULONGLONG now = GetTickCount64();
+				++failuresInBurst;
+				if (failuresLogged < kFailuresLoggedInFull)
+				{
+					++failuresLogged;
+					LOG_WARNING("(USB CABLE) UsbDk isochronous packet failed, Win32 error " << error << ", USB status " << slot.result.TransferResult << std::endl);
+				}
+				else ++failuresUnlogged;
+				if (failuresUnlogged && now - lastSummary >= kFailureSummaryMs)
+				{
+					LOG_WARNING("(USB CABLE) " << failuresUnlogged << " more isochronous packets failed (last USB status " << slot.result.TransferResult << ")" << std::endl);
+					failuresUnlogged = 0;
+					lastSummary = now;
+				}
 				discontinuity = true;
+				if (now - lastGood >= kFailedStreamMs)
+				{
+					LOG_WARNING("(USB CABLE) no packet came through for " << (now - lastGood) << " ms (" << failuresInBurst << " failed)" << std::endl);
+					failed = true;
+					break;
+				}
 				failed = !submit(slot);
 				continue;
 			}
+			if (failuresInBurst)
+			{
+				if (failuresUnlogged) LOG_WARNING("(USB CABLE) " << failuresUnlogged << " more isochronous packets failed" << std::endl);
+				failuresUnlogged = 0; failuresInBurst = 0; failuresLogged = 0;
+			}
+			lastGood = GetTickCount64();
 			const UINT32 frames = static_cast<UINT32>(actual / 2); for (UINT32 frame = 0; frame < frames; ++frame) samples[frame] = static_cast<int16_t>(slot.data[frame * 2] | (slot.data[frame * 2 + 1] << 8)) / 32768.0f;
 			sink(samples.data(), frames, CaptureTime() - UINT64(frames) * 10000000 / kSampleRate, discontinuity);
 			discontinuity = false;
