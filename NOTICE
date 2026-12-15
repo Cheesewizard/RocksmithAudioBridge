@@ -25,6 +25,11 @@ Dear ImGui (v1.85)        MIT License, (c) Omar Cornut. DLL/Lib/ImGUI
 Roboto font               Apache License 2.0, (c) Google. Embedded in
                           DLL/Lib/ImGUI/RobotoFont.cpp.
 JSON for Modern C++       MIT License, (c) Niels Lohmann. DLL/Lib/Json/json.hpp
+libobs headers (OBS 31)   GNU GPL v2 or later, (c) OBS Studio contributors.
+                          ObsPlugin/ThirdParty/libobs/COPYING. Used only by the
+                          OBS plugin (rocksmith-audio-bridge.dll), which links
+                          libobs and is therefore distributed under the GPL v2
+                          or later (its source is in ObsPlugin/).
 JUCE 9                    GNU AGPLv3, (c) Raw Material Software Limited.
                           VstHost/Lib/JUCE/LICENSE.txt. Used only by the VST host
                           (RocksmithAudioBridgeVstHost.exe), which is therefore

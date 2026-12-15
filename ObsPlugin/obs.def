@@ -1,0 +1,8 @@
+; Import library for the few obs.dll functions the plugin calls (built by the project's pre-build step, so the
+; build needs no OBS install). Add a name here when the plugin starts calling a new libobs function.
+LIBRARY obs.dll
+EXPORTS
+	blog
+	obs_register_source_s
+	obs_source_output_audio
+	os_gettime_ns

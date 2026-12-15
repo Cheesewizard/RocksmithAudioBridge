@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{6E2B7C1D-4A3F-4F58-9B0E-2C7D8A91F4B3}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>RocksmithAudioBridgeObs</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <!-- OBS loads plugins by file name; the folder name under obs-studio\plugins must match it. -->
+  <PropertyGroup>
+    <TargetName>rocksmith-audio-bridge</TargetName>
+    <OutDir>$(ProjectDir)..\Installer\Resources\$(Configuration)\ObsPlugin\</OutDir>
+    <IntDir>$(ProjectDir)..\build\ObsPlugin\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <Optimization Condition="'$(Configuration)'=='Release'">MaxSpeed</Optimization>
+      <WarningLevel>Level3</WarningLevel>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(ProjectDir)ThirdParty\libobs;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(IntDir)obs.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+    <PreBuildEvent>
+      <Command>"$(VC_ExecutablePath_x64_x64)\lib.exe" /nologo /machine:x64 /def:"$(ProjectDir)obs.def" /out:"$(IntDir)obs.lib"</Command>
+      <Message>Import library for obs.dll</Message>
+    </PreBuildEvent>
+    <!-- Deploy every build into OBS's per-machine plugin folder (OBS 30+, no admin needed), so the next OBS start
+         loads it. A locked file (OBS running) only warns: restart OBS and build again. -->
+    <PostBuildEvent>
+      <Command>set "OBSPLUG=%ProgramData%\obs-studio\plugins\$(TargetName)"
+if not exist "%OBSPLUG%\bin\64bit" mkdir "%OBSPLUG%\bin\64bit"
+if not exist "%OBSPLUG%\data" mkdir "%OBSPLUG%\data"
+copy /y "$(TargetPath)" "%OBSPLUG%\bin\64bit\" &gt;nul || echo warning: could not deploy $(TargetFileName) to %OBSPLUG% (OBS running?)
+exit /b 0</Command>
+      <Message>Deploy to %ProgramData%\obs-studio\plugins\$(TargetName)</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="GameMixSource.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\DLL\AsioProxy\GameMixFeed.hpp" />
+    <None Include="obs.def" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
