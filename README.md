@@ -237,6 +237,23 @@ indicator shows while recording.
 **Needs:** with an ASIO interface, the Audio Bridge driver set in
 `RS_ASIO.ini` to record the game mix.
 
+## Streaming with OBS
+
+<img src=".github/images/obs-rocksmith-game-mix-source.png" alt="Rocksmith Game Mix in the OBS Sources + menu, with its meter in the Audio Mixer" width="800">
+
+OBS Studio gets a source, **Rocksmith Game Mix**, with the game's audio. With an
+ASIO interface the game's sound never passes through Windows, so OBS's own audio
+capture hears nothing; this source fixes that, and it works with the Real Tone
+Cable too. In multiplayer it carries both players and the backing track.
+
+The installer adds it when OBS 30 or later is installed (close OBS first). In
+OBS, add **Rocksmith Game Mix** from the Sources **+** menu. It is silent while
+the game is closed and picks the game up when it starts. It gets the game's final
+mix after the output limiter: the in-game volume sliders change it, your output
+device and Windows volume do not.
+
+The plugin links OBS's libobs, so it is distributed under the GPL v2 or later.
+
 ## Mixer
 
 Seven volume faders: Master, Player 1, Player 2, Song, Microphone, Voice-over

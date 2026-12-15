@@ -14,6 +14,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Installer", "Installer\Inst
 		{C7A9E1F2-3B4D-4E5A-9C6B-1D2E3F4A5B6C} = {C7A9E1F2-3B4D-4E5A-9C6B-1D2E3F4A5B6C}
 		{5D3E8A41-7C2B-4F69-B1E0-9A4C6D2F8E17} = {5D3E8A41-7C2B-4F69-B1E0-9A4C6D2F8E17}
 		{C103920B-976F-4270-B882-7C3A50C023EF} = {C103920B-976F-4270-B882-7C3A50C023EF}
+		{6E2B7C1D-4A3F-4F58-9B0E-2C7D8A91F4B3} = {6E2B7C1D-4A3F-4F58-9B0E-2C7D8A91F4B3}
 	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RSModsPlus", "RSModsPlus\RSModsPlus.csproj", "{C92F58F4-75B9-4AE0-A722-8F63833EE42C}"
@@ -24,11 +25,15 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "RocksmithAudioBridgeVstHost
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "RocksmithAudioBridgeDriverHost", "DLL\AsioProxy\DriverHost64\RocksmithAudioBridgeDriverHost.vcxproj", "{C103920B-976F-4270-B882-7C3A50C023EF}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "RocksmithAudioBridgeObs", "ObsPlugin\RocksmithAudioBridgeObs.vcxproj", "{6E2B7C1D-4A3F-4F58-9B0E-2C7D8A91F4B3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Master|Win32 = Master|Win32
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6E2B7C1D-4A3F-4F58-9B0E-2C7D8A91F4B3}.Master|Win32.ActiveCfg = Release|x64
+		{6E2B7C1D-4A3F-4F58-9B0E-2C7D8A91F4B3}.Master|Win32.Build.0 = Release|x64
 		{C7A9E1F2-3B4D-4E5A-9C6B-1D2E3F4A5B6C}.Master|Win32.ActiveCfg = Release|Win32
 		{C7A9E1F2-3B4D-4E5A-9C6B-1D2E3F4A5B6C}.Master|Win32.Build.0 = Release|Win32
 		{5D3E8A41-7C2B-4F69-B1E0-9A4C6D2F8E17}.Master|Win32.ActiveCfg = Release|x64

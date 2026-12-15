@@ -14,6 +14,7 @@
 #include "OutputRateMatcher.hpp"
 #include "OutputReserve.hpp"
 #include "Recorder/GameAudioRecorder.hpp"
+#include "GameMixFeedTap.hpp"
 
 namespace Audio::SharedOutput
 {
@@ -107,6 +108,7 @@ namespace Audio::SharedOutput
 			// change). The one it replaces may still hold the device for a moment; see Open.
 			static std::atomic<unsigned> launches{ 0 };
 			if (launches.fetch_add(1) > 0) handOverUntil = GetTickCount64() + kHandOverMs;
+			GameMixFeedTap::Open();   // the OBS plugin's feed (GameMixFeedTap.hpp)
 			std::thread([self = shared_from_this()]()
 			{
 				try { self->Run(); }
@@ -683,10 +685,16 @@ namespace Audio::SharedOutput
 			std::fill(staging.begin() + produced * 2, staging.begin() + frames * 2, 0.0f);
 			CableAmpLink::Render(staging.data(), frames, asioDeviceDelay, frames);   // the Tone designer's return on the cable (no-op otherwise)
 			RecordHeard(frames);
+			// The OBS feed takes the mix after the output limiter, as the bridge's ASIO driver does. The one exception: on
+			// a device held exclusively with other programs' sound mixed in (AppAudioMix), it takes the game before that
+			// mix, or a stream that also captures those programs (Discord, desktop audio) would carry them twice.
+			const bool appAudioMixed = exclusive && AppAudioMix::Enabled();
+			if (appAudioMixed) GameMixFeedTap::Write(staging.data(), frames);
 			// Other programs' sound: they cannot play on a device held exclusively (AppAudioMix). An ASIO interface's driver
 			// still plays Windows' sound alongside, so mixing it in there too would double it as an echo.
 			if (exclusive) AppAudioMix::Mix(staging.data(), frames);
 			ApplyOutputGuard(frames);
+			if (!appAudioMixed) GameMixFeedTap::Write(staging.data(), frames);
 			// Exclusive mode skips Windows' own volume: on a device without hardware volume the Output page's device
 			// volume is applied here (DeviceVolume).
 			if (exclusive)
@@ -798,12 +806,14 @@ namespace Audio::SharedOutput
 					CableAmpLink::Render(staging.data(), frames, padding, period);   // the Tone designer's return on the cable (no-op otherwise)
 					RecordHeard(frames);
 					ApplyOutputGuard(frames);
+					GameMixFeedTap::Write(staging.data(), frames);   // the OBS feed, after the limiter
 					std::memcpy(destination, staging.data(), frames * 2 * sizeof(float));
 				}
 				else
 				{
 					std::fill(staging.begin(), staging.begin() + frames * 2, 0.0f);
 					RecordHeard(frames);   // silence played: the take stays in step with the video
+					GameMixFeedTap::Write(staging.data(), frames);
 				}
 				result = render->ReleaseBuffer(frames, current ? 0 : AUDCLNT_BUFFERFLAGS_SILENT);
 				if (FAILED(result)) return result;

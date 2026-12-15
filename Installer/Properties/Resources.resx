@@ -349,6 +349,12 @@
   <data name="RocksmithAudioBridgeDriverHost" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\Release\RocksmithAudioBridgeDriverHost.exe;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </data>
+  <data name="ObsPlugin" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Resources\Release\ObsPlugin\rocksmith-audio-bridge.dll;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="ObsPluginLicense" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\..\ObsPlugin\ThirdParty\libobs\COPYING;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
+  </data>
   <data name="RocksmithAudioBridgeLibrary" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\RSModsGUI\RocksmithAudioBridge.dll;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </data>

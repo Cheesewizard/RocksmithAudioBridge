@@ -21,6 +21,7 @@
 #include "Remote64Driver.hpp"
 #include "AmpLinkHost.hpp"
 #include "AmpLinkGuest.hpp"
+#include "GameMixFeedWriter.hpp"
 #include "../Shared/ProductVersion.hpp"
 #include <string>
 #include <array>
@@ -153,6 +154,8 @@ extern "C" __declspec(dllexport) int RSModsAsio_GetOutputLevels(float* peak, flo
 // External amp link, host side (AmpLink.hpp): the clean guitar input goes out to an amp sim running on the
 // guest driver, and the amp sim's output comes back into this mix. One per process, like s_active.
 static AmpLink::Host g_ampLink;
+// The game mix for the OBS plugin (GameMixFeed.hpp). Opened at start, kept open until the driver unloads.
+static GameMixFeed::Writer g_gameMixFeed;
 extern "C" __declspec(dllexport) void RSModsAsio_ConfigureAmpLink(int mixOn, float returnGain)
 {
 	g_ampLink.Configure(mixOn != 0, returnGain);
@@ -626,6 +629,17 @@ namespace
 		remote64 = Remote64::Resolve(name, dllPath, clsid);
 		return remote64;
 	}
+
+	// A target that is this bridge (under its current or former name, or any name whose class or DLL is ours) would
+	// load itself, which loads itself again until the game crashes. It can only ever wrap another ASIO driver.
+	bool IsBridgeItself(const std::wstring& name, const std::wstring& dllPath, const CLSID& clsid)
+	{
+		if (IsEqualCLSID(clsid, CLSID_RocksmithAudioBridge)) return true;
+		if (_wcsicmp(name.c_str(), L"Rocksmith Audio Bridge ASIO") == 0 || _wcsicmp(name.c_str(), L"Rocksmith Audio Bridge") == 0) return true;
+		const size_t slash = dllPath.find_last_of(L"\\/");
+		const std::wstring file = slash == std::wstring::npos ? dllPath : dllPath.substr(slash + 1);
+		return _wcsicmp(file.c_str(), L"RocksmithAudioBridgeAsio.dll") == 0 || _wcsicmp(file.c_str(), L"RocksmithAudioBridgeAsio64.dll") == 0;
+	}
 }
 
 class AsioProxyDriver : public IAsioDriver
@@ -821,6 +835,7 @@ public:
 		const ASIOError result = m_mode.load() == OutputMode::Virtual ? StartVirtual() : m_real ? m_real->start() : -1;
 		if (result != 0 && m_mode.load(std::memory_order_acquire) == OutputMode::Virtual) m_virtualCable.Stop();
 		if (result == 0) { m_streamRunning.store(true, std::memory_order_release); g_ampLink.SetRunning(true); }
+		if (result == 0 && !g_gameMixFeed.Open()) ProxyLog("game mix feed: could not open the shared block (%lu)", GetLastError());
 		ProxyLog("start: mode %s -> %ld", m_mode.load() == OutputMode::Virtual ? "Virtual" : "Real", result);
 		return result;
 	}
@@ -1868,6 +1883,12 @@ private:
 			NoteBindFailure("it is not installed as an ASIO driver (reinstall its driver)");
 			return false;
 		}
+		if (IsBridgeItself(targetDriver, dllPath, clsid))
+		{
+			ProxyLog("LoadReal: '%ls' is the bridge itself; refusing (it can only wrap another ASIO driver)", targetDriver.c_str());
+			NoteBindFailure("it is the bridge itself: pick your audio interface instead");
+			return false;
+		}
 		if (remote64)
 		{
 			// A 64-bit-only driver: the stand-in starts the 64-bit host and is used exactly like a loaded driver.
@@ -2202,6 +2223,7 @@ private:
 	void TapOutput(long index) noexcept
 	{
 		if (m_outputCount == 0 || m_bufferSize <= 0) return;
+		FeedGameMix(index);
 		bool anySink = false;
 		for (int i = 0; i < kMaxSinks; ++i) if (g_sinks[i].load(std::memory_order_relaxed)) { anySink = true; break; }
 		if (!anySink) return;
@@ -2225,6 +2247,27 @@ private:
 			OutputSink s = g_sinks[i].load(std::memory_order_relaxed);
 			if (s) s(out, frames, channels, m_outputs[0].type, m_sampleRate);
 		}
+	}
+
+	// The first output pair (the game's stereo mix) as float stereo, for the OBS plugin, while one is reading.
+	void FeedGameMix(long index) noexcept
+	{
+		if (!g_gameMixFeed.Wanted()) return;
+		const long frames = m_bufferSize;
+		static thread_local std::vector<float> stereo;
+		if (stereo.size() < static_cast<size_t>(frames) * 2) stereo.resize(static_cast<size_t>(frames) * 2);
+		const long right = m_outputCount > 1 ? 1 : 0;
+		const BYTE* l = reinterpret_cast<const BYTE*>(m_bufferInfos[m_outputs[0].bufferIndex].buffers[index]);
+		const BYTE* r = reinterpret_cast<const BYTE*>(m_bufferInfos[m_outputs[right].bufferIndex].buffers[index]);
+		if (!l || !r) return;
+		const long lb = SampleBytes(m_outputs[0].type), rb = SampleBytes(m_outputs[right].type);
+		if (lb == 0 || rb == 0) return;
+		for (long f = 0; f < frames; ++f)
+		{
+			stereo[static_cast<size_t>(f) * 2] = ReadFloatSample(l + static_cast<size_t>(f) * lb, m_outputs[0].type);
+			stereo[static_cast<size_t>(f) * 2 + 1] = ReadFloatSample(r + static_cast<size_t>(f) * rb, m_outputs[right].type);
+		}
+		g_gameMixFeed.Write(stereo.data(), frames, static_cast<long>(m_sampleRate));
 	}
 
 	static long SampleBytes(long asioType)

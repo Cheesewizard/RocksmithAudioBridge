@@ -167,40 +167,6 @@ void GameOverlay::DisplayMixer() {
 	}
 }
 
-void GameOverlay::DisplayProductVersion()
-{
-	if (!GameState::Menus::IsOnMainMenu()) return;
-
-	const auto left = static_cast<int>(WindowSize.width * 0.70f);
-	const auto top = static_cast<int>(WindowSize.height * 0.895f);
-	const auto right = static_cast<int>(WindowSize.width * 0.985f);
-	const auto bottom = static_cast<int>(WindowSize.height * 0.93f);
-	const auto shadowOffset = std::max(1, static_cast<int>(WindowSize.height / 720.0f));
-	const Resolution fontSize = { 0u, std::max(16u, WindowSize.height / 60u) };
-
-	DX9DrawText(
-		ProductVersion::DISPLAY_NAME,
-		0xCC000000,
-		left + shadowOffset,
-		top + shadowOffset,
-		right + shadowOffset,
-		bottom + shadowOffset,
-		pDevice,
-		fontSize,
-		DT_RIGHT | DT_NOCLIP);
-
-	DX9DrawText(
-		ProductVersion::DISPLAY_NAME,
-		0xFF28D7F2,
-		left,
-		top,
-		right,
-		bottom,
-		pDevice,
-		fontSize,
-		DT_RIGHT | DT_NOCLIP);
-}
-
 void GameOverlay::DisplaySongTimer()
 {
 	if (!D3DHooks::showSongTimerOnScreen) return;
@@ -1451,7 +1417,6 @@ void GameOverlay::RenderOverlay(IDirect3DDevice9* device) {
 	DisplayRecordingIndicator();
 	if (!GameState::GameLoaded) return;
 
-	DisplayProductVersion();
 	DisplayMixer();
 	DisplaySongTimer();
 	DisplayRiffRepeaterOverHundredPercentSpeed();
