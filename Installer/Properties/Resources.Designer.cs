@@ -930,6 +930,25 @@ namespace RS2014_Mod_Installer.Properties {
         /// <summary>
         ///   Looks up a localized resource of type System.Byte[].
         /// </summary>
+        internal static byte[] ObsPlugin {
+            get {
+                object obj = ResourceManager.GetObject("ObsPlugin", resourceCulture);
+                return ((byte[])(obj));
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to the OBS plugin's licence (GPL v2, it links libobs).
+        /// </summary>
+        internal static string ObsPluginLicense {
+            get {
+                return ResourceManager.GetString("ObsPluginLicense", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized resource of type System.Byte[].
+        /// </summary>
         internal static byte[] RocksmithAudioBridgeLibrary {
             get {
                 object obj = ResourceManager.GetObject("RocksmithAudioBridgeLibrary", resourceCulture);

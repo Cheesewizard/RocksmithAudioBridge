@@ -112,6 +112,10 @@ namespace RS2014_Mod_Installer
                 string menuError = Uninstaller.RunMenuTool(rsPath, add: true);
                 if (menuError != null)
                     MessageBox.Show("The mod is installed, but the Note by Note entry could not be added to Riff Repeater (" + menuError + ").\n\nRun this installer again to retry.", "Note by Note menu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // The OBS plugin ("Rocksmith Game Mix" source), when OBS is on this PC. Not needed to play, so only a warning.
+                string obsError = ObsPlugin.Install();
+                if (obsError != null)
+                    MessageBox.Show("The mod is installed, but the OBS source could not be added (" + obsError + ").", "OBS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 MessageBox.Show("This version of the installer allows you to take advantage of the new mod settings available by opening: " + rsModsPath, "New Mod Settings Available!", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 CreateDesktopShortcut(rsModsPath);
@@ -210,6 +214,8 @@ namespace RS2014_Mod_Installer
 
                 // 4. Our files.
                 var failed = Uninstaller.RemoveFiles(rsPath, removeSettings, menuEntryRemoved: menuError == null);
+                // The OBS plugin's folder under %ProgramData%\obs-studio\plugins.
+                failed.AddRange(ObsPlugin.Remove());
 
                 // 5. UsbDk, when asked. Last, so declining its admin prompt only leaves UsbDk behind.
                 bool usbDkRestart = false;

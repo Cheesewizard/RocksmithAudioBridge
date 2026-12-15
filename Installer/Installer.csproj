@@ -97,6 +97,7 @@
       <DependentUpon>Resources.resx</DependentUpon>
     </Compile>
     <Compile Include="Worker.cs" />
+    <Compile Include="ObsPlugin.cs" />
     <Compile Include="Uninstaller.cs" />
     <Compile Include="GUI.cs">
       <SubType>Form</SubType>
