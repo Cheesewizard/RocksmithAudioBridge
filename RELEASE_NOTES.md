@@ -1,3 +1,25 @@
+# Rocksmith Audio Bridge 4.3.1 release notes
+
+Rocksmith's game audio can now go straight into **OBS Studio**, with an ASIO interface or the Real Tone Cable. This update also fixes a crash at launch and a Real Tone Cable problem that could fill the log. To update, run the installer over your existing install; your `RSMods.ini` settings and key bindings are kept.
+
+## RS_ASIO
+ASIO users need [RS_ASIO](https://github.com/mdias/rs_asio/releases) 0.6.1 or newer; 0.7.2 or newer is recommended. The settings app's Audit tab checks this for you.
+
+## New
+
+### OBS source for the game's audio
+OBS Studio gets a new source, **Rocksmith Game Mix**, with Rocksmith's game audio. With an ASIO interface the game's sound never passes through Windows, so OBS's own audio capture hears nothing; this source fixes that, and it works with the Real Tone Cable too. In multiplayer it carries both players and the backing track.
+- The installer adds it when OBS 30 or later is installed. Close OBS before you run the installer. If you install OBS later, run the installer again.
+- In OBS, add **Rocksmith Game Mix** from the Sources **+** menu. It is silent while the game is closed and picks the game up when it starts.
+- OBS gets the game's final mix after the output limiter. The in-game volume sliders and the limiter change it; the output device, Windows volume and your interface's own knobs do not.
+
+## Changes
+- **The version text on the main menu is removed.** The overlay already shows the version in its bottom-left corner.
+
+## Fixes
+- **No crash when the Audio Bridge is set as its own interface.** If the bridge's interface was set to the Audio Bridge itself, the game crashed at launch. The bridge now refuses it, starts on your speakers instead, and the overlay asks you to pick your audio interface. The settings app no longer saves the bridge as its own interface.
+- **Real Tone Cable: an unplugged or stuck cable no longer floods the log.** Every failed USB packet wrote a line to `RSMods_debug.txt`, thousands a second, so the log could grow to gigabytes, and a cable that kept failing stayed silent until you restarted the game. The log now gets a few lines, and the cable reopens on its own, including after you plug it back in.
+
 # Rocksmith Audio Bridge 4.3 release notes
 
 The mod now runs on the **Learn & Play** edition of Rocksmith 2014 Remastered, ASIO interfaces whose driver is 64-bit only can be used, and the latency readout works in ASIO mode too. The Input page now has a tab for each player. To update, run the installer over your existing install; your `RSMods.ini` settings and key bindings are kept.
