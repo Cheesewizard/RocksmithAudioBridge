@@ -30,7 +30,6 @@ namespace GameOverlay {
 	inline IDirect3DDevice9* pDevice;
 	void SetPDevice(IDirect3DDevice9* pDevice, Resolution windowSize);
 	void DisplayMixer();
-	void DisplayProductVersion();
 	void DisplaySongTimer();
 	void DisplayCurrentNote();
 	void DisplayRiffRepeaterOverHundredPercentSpeed();
